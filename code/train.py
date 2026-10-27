@@ -63,7 +63,16 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--pos-weight", choices=["auto", "none"], default="auto",
-                    help="加权BCE：按类别频率倒数，截断到[1,10]——过强会伤AUC")
+                    help="加权BCE：按类别频率倒数，截断到[1,cap]——过强会伤AUC")
+    ap.add_argument("--pos-weight-cap", type=float, default=10.0,
+                    help="pos_weight 上限。v0 用 10 时类别 1/2（阳性率 2.8%%/4.3%%）"
+                         "被压得过重，AUC 未获益；建议 3~5")
+    ap.add_argument("--dropout", type=float, default=0.2,
+                    help="分类头 dropout。v1 在 320px/15 轮时第 5 轮就见顶、之后"
+                         "loss 降而 AUC 掉（过拟合），v2 调到 0.35")
+    ap.add_argument("--strong-aug", action="store_true",
+                    help="强增强：裁 75~100%%、旋转 ±8°、随机擦除 15%%、"
+                         "对比度/亮度 ±20%%（v1 过拟合后启用）")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--cache", default=None,
                     help="预缩放缓存根（tools/make_cache.py 生成）")
@@ -84,11 +93,13 @@ def main():
 
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
-        workers=args.workers, cache=args.cache, pack=args.pack)
+        workers=args.workers, cache=args.cache, pack=args.pack,
+        strong=args.strong_aug)
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
           f"验证 {len(va_ds)} 图 / {va_ds.n_study} Study")
 
-    model = replace_head(build_model(args.model, args.pretrained), args.model).to(device)
+    model = replace_head(build_model(args.model, args.pretrained), args.model,
+                         dropout=args.dropout).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     size_mb = n_params * 4 / 1e6
     print(f"[模型] {args.model} {'预训练' if args.pretrained else '从零'} | "
@@ -98,7 +109,7 @@ def main():
     if args.pos_weight == "auto":
         pos = np.array([r[2] for r in tr_ds.rows]).sum(0)
         neg = len(tr_ds.rows) - pos
-        pw = np.clip(neg / np.maximum(pos, 1), 1.0, 10.0)
+        pw = np.clip(neg / np.maximum(pos, 1), 1.0, args.pos_weight_cap)
         print(f"[损失] pos_weight: {np.round(pw, 1).tolist()}")
         pw_t = torch.tensor(pw, dtype=torch.float32, device=device)
     else:
@@ -152,6 +163,10 @@ def main():
             meta["best_epoch"] = ep + 1
             meta["per_class_auc_study"] = aucs_stu
             torch.save(model.state_dict(), out_dir / "best.pt")
+        # 每轮都落 last.pt：长训练（如 320px×15 轮约 1 小时）中途崩溃不至于全丢
+        torch.save(model.state_dict(), out_dir / "last.pt")
+        (out_dir / "meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     torch.save(model.state_dict(), out_dir / "last.pt")
     meta["norm"] = {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}
     (out_dir / "meta.json").write_text(

@@ -74,7 +74,9 @@ def predict_file(model, device, path, size: int, amp: bool = True):
     """
     from xray_io import read_image_sized
 
-    img = read_image_sized(Path(path), target=size * 2)
+    # target 传最终输入边长（不是 2 倍）：read_image_sized 内部按 1/8 → 1/4 →
+    # 全解码逐级回退，传 2 倍会触发大范围重复解码（320 时实测 99.7% 的图解两遍）
+    img = read_image_sized(Path(path), target=size)
     if img is None:
         raise RuntimeError(f"读不到 {path}（中文路径必须走 xray_io）")
     x = get_val_fast(size)(img).unsqueeze(0).to(device, non_blocking=True)

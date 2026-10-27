@@ -208,7 +208,8 @@ class XrayDataset(torch.utils.data.Dataset):
         rel, sid, y = self.rows[i]
         path = self._resolve(rel)
         if self.fast:
-            bgr = read_image_sized(path, target=self.size * 2)
+            # target 传最终输入边长；见 xray_io.read_image_sized 的说明
+            bgr = read_image_sized(path, target=self.size)
             if bgr is None:
                 raise RuntimeError(f"读不到 {rel}")
             return ValFast(self.size)(bgr), torch.from_numpy(y), sid
@@ -254,28 +255,47 @@ class FastAug:
     预先把 256 个值算成查找表，cv2.LUT 一次搞定，避免 float 全图运算。
     """
 
-    def __init__(self, size: int, src_size: int = 320, train: bool = True):
+    def __init__(self, size: int, src_size: int = 320, train: bool = True,
+                 strong: bool = False):
         self.size = size
         self.src = src_size
         self.train = train
+        self.strong = strong
+        # 常规：裁 85~100%、对比度/亮度 ±10%
+        # 强增强（strong）：裁 75~100%、旋转 ±8°、随机擦除 15%、对比度/亮度 ±20%
+        #   依据：v1（320px/15 轮/弱增强）第 5 轮见顶后 loss 继续降而 AUC 掉，
+        #   是过拟合而非欠拟合，需要的是正则而非更多轮数。
+        self.crop_lo = 0.75 if strong else 0.85
+        self.jitter = 0.2 if strong else 0.1
 
     def __call__(self, im: np.ndarray) -> torch.Tensor:
         s = self.size
         if self.train:
-            # 对应 RandomResizedCrop(scale=(0.85,1.0))：随机裁一块再缩放
-            side = int(round(self.src * np.sqrt(np.random.uniform(0.85, 1.0))))
+            side = int(round(self.src * np.sqrt(np.random.uniform(self.crop_lo, 1.0))))
             side = max(1, min(side, self.src))
             y0 = np.random.randint(0, self.src - side + 1)
             x0 = np.random.randint(0, self.src - side + 1)
             im = im[y0:y0 + side, x0:x0 + side]
         out = cv2.resize(im, (s, s), interpolation=cv2.INTER_LINEAR)
         if self.train:
+            if self.strong and np.random.random() < 0.5:
+                ang = np.random.uniform(-8.0, 8.0)
+                m = cv2.getRotationMatrix2D((s / 2.0, s / 2.0), ang, 1.0)
+                out = cv2.warpAffine(out, m, (s, s), flags=cv2.INTER_LINEAR,
+                                     borderMode=cv2.BORDER_REFLECT_101)
             if np.random.random() < 0.5:
                 out = out[:, ::-1]
-            f = 1.0 + np.random.uniform(-0.1, 0.1)          # contrast
-            b = np.random.uniform(-0.1, 0.1) * 255.0        # brightness
+            f = 1.0 + np.random.uniform(-self.jitter, self.jitter)   # contrast
+            b = np.random.uniform(-self.jitter, self.jitter) * 255.0  # brightness
             lut = np.clip(np.arange(256, dtype=np.float32) * f + b, 0, 255).astype(np.uint8)
             out = cv2.LUT(out, lut)
+            if self.strong and np.random.random() < 0.15:
+                # 随机擦除一小块（5~15% 边长），模拟遮挡/伪影，抑制对局部纹理的死记
+                h = int(s * np.random.uniform(0.05, 0.15))
+                w = int(s * np.random.uniform(0.05, 0.15))
+                ey = np.random.randint(0, s - h + 1)
+                ex = np.random.randint(0, s - w + 1)
+                out[ey:ey + h, ex:ex + w] = 0
         x = torch.from_numpy(np.ascontiguousarray(out)).permute(2, 0, 1).float().div_(255.0)
         return x.sub_(_MEAN_T).div_(_STD_T)
 
@@ -288,7 +308,8 @@ class PackDataset(torch.utils.data.Dataset):
     每个 worker 只 open 一次，之后全是内存映射读，吞吐可回到数百图/s。
     """
 
-    def __init__(self, pack_root, split="train", size: int = 224, train: bool = True):
+    def __init__(self, pack_root, split="train", size: int = 224, train: bool = True,
+                 strong: bool = False):
         self.root = Path(pack_root)
         self.split = split
         npy = self.root / f"{split}.npy"
@@ -307,7 +328,8 @@ class PackDataset(torch.utils.data.Dataset):
                                            idx.Predict_class)]
         self.subj_of = dict(zip(idx.Study_id, idx.Subject_id))
         self.study_ids = list(dict.fromkeys(idx.Study_id))
-        self.transform = FastAug(size, src_size=self.arr.shape[1], train=train)
+        self.transform = FastAug(size, src_size=self.arr.shape[1], train=train,
+                                 strong=strong)
 
     @property
     def labels(self) -> np.ndarray:
@@ -399,13 +421,14 @@ def _worker_init(_worker_id):
 
 
 def build_loaders(data_root, size=224, batch_size=32, workers=0,
-                  cache=None, splits=("train", "valid"), pack=None):
+                  cache=None, splits=("train", "valid"), pack=None,
+                  strong=False):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
     pack 优先：给了 --pack 就走 memmap，速度差一个数量级（见 PackDataset 注释）。
     """
     if pack:
-        tr = PackDataset(pack, splits[0], size, train=True)
+        tr = PackDataset(pack, splits[0], size, train=True, strong=strong)
         va = PackDataset(pack, splits[1], size, train=False)
     else:
         tr = XrayDataset(data_root, splits[0], size, train=True, cache=cache)

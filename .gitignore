@@ -33,3 +33,6 @@ Thumbs.db
 desktop.ini
 .DS_Store
 ~$*
+
+# ===== 诊断缓存（valid 预测结果，可重跑生成）=====
+runs/.cache_valid_pred/

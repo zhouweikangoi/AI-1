@@ -39,11 +39,34 @@ def build_model(name: str, pretrained: bool):
     return m
 
 
-def replace_head(model, name):
-    out_dim = HEADS[name]
+def replace_head(model, name, dropout: float = 0.2):
+    """替换 10 类头。dropout 只影响训练，无参数，故推理侧用任意值都能加载同一个
+    state_dict —— predict.py / cost.py 保持默认调用即可。
+
+    ⚠️ 各骨干的分类器结构不一样，不能一律取 classifier[1]：
+        efficientnet_b0 : Sequential(Dropout, Linear)          → [1] 是 Linear
+        convnext_tiny   : Sequential(LayerNorm2d, Flatten, Linear) → [1] 是 Flatten
+    原先硬编码 [1] 导致 convnext_tiny 直接 AttributeError，现改为定位最后一个 Linear。
+    """
     if name == "resnet50":
-        model.fc = nn.Linear(out_dim, NUM_CLASSES)
-    else:
+        model.fc = nn.Sequential(nn.Dropout(dropout),
+                                 nn.Linear(model.fc.in_features, NUM_CLASSES))
+        return model
+
+    if name == "efficientnet_b0":
+        # ⚠️ 必须保持"整体替换 classifier"的写法：v0/v1/v2 的权重是以
+        # classifier.1.weight 这组 key 存的，改成原地替换会变成 classifier.1.1.weight
+        # 导致已有 ckpt 全部加载失败。
         in_f = model.classifier[1].in_features
-        model.classifier = nn.Sequential(nn.Dropout(0.2), nn.Linear(in_f, NUM_CLASSES))
+        model.classifier = nn.Sequential(nn.Dropout(dropout),
+                                         nn.Linear(in_f, NUM_CLASSES))
+        return model
+
+    # convnext_tiny: Sequential(LayerNorm2d, Flatten, Linear)，只替换最后一层 Linear
+    seq = model.classifier
+    idx = max((i for i, m in enumerate(seq) if isinstance(m, nn.Linear)), default=None)
+    if idx is None:
+        raise ValueError(f"{name} 的 classifier 里找不到 Linear，结构变了？")
+    seq[idx] = nn.Sequential(nn.Dropout(dropout),
+                             nn.Linear(seq[idx].in_features, NUM_CLASSES))
     return model
