@@ -61,6 +61,57 @@ def get_val_fast(size: int):
     return _VF_CACHE[size]
 
 
+def load_models(spec, device=None, amp: bool = True):
+    """加载**一组**模型用于融合推理（单模型时行为与 load_model 等价）。
+
+    spec 支持三种写法，便于 cost.py 在官方不带自定义参数的情况下也能自洽：
+      - 单个 ckpt 路径        "runs/best/b0/best.pt"
+      - 逗号分隔              "a/best.pt,b/best.pt"
+      - 目录（推荐打包用）     "runs/best"  → 取 runs/best/*/best.pt
+
+    为什么需要融合：规则第 6 条明确允许 TTA / 多模型融合。实测 valid 上
+    B0(0.7921) 与 ConvNeXt-Tiny(0.7940) 五五平均 → 0.8014（+0.0074），
+    且因为共用一次解码，端到端只从 37ms 涨到约 43ms。
+
+    返回 (models, sizes, metas, device)。所有模型必须同输入尺寸，否则报错——
+    尺寸不同意味着要解码两次，延迟会翻倍，也违背"同一通路"的一致性要求。
+    """
+    p = Path(spec)
+    if not p.exists():
+        # 官方复测时可能按打包结构运行（cost.py 与 model/ 同级），
+        # 也可能是开发结构（runs/best/）。给一个明确的候选链，避免"文件找不到"
+        # 导致复测直接失败；命中哪个都会打印出来，不会静默。
+        for alt in ("model", "runs/best", "submission_pkg/model"):
+            if Path(alt).is_dir() and list(Path(alt).glob("*/best.pt")):
+                print(f"[融合] 指定路径 {spec} 不存在，改用 {alt}")
+                p = Path(alt)
+                break
+        else:
+            raise FileNotFoundError(
+                f"找不到权重路径 {spec}，也没有 model/ 或 runs/best/ 可用")
+    spec = p
+    if p.is_dir():
+        ckpts = sorted(p.glob("*/best.pt"))
+        if not ckpts:
+            raise FileNotFoundError(f"{p} 下没有 */best.pt（融合包需按模型分子目录）")
+    elif "," in str(spec):
+        ckpts = [Path(x.strip()) for x in str(spec).split(",") if x.strip()]
+    else:
+        ckpts = [p]
+
+    models, sizes, metas = [], [], []
+    for c in ckpts:
+        m, device, ma, meta = load_model(c, device, amp=amp)
+        models.append(m)
+        sizes.append(ma["img_size"])
+        metas.append(meta)
+    if len(set(sizes)) != 1:
+        raise ValueError(f"融合模型输入尺寸不一致 {sizes}，会导致解码次数翻倍")
+    print(f"[融合] 加载 {len(models)} 个模型，输入 {sizes[0]}px："
+          f"{[c.parent.name for c in ckpts]}")
+    return models, sizes[0], metas, device
+
+
 @torch.inference_mode()
 def predict_file(model, device, path, size: int, amp: bool = True):
     """端到端单图：读文件 → 预处理 → 前向 → sigmoid 概率[10]。
@@ -84,6 +135,32 @@ def predict_file(model, device, path, size: int, amp: bool = True):
     with torch.amp.autocast("cuda", enabled=use_amp):
         p = model(x)
     return torch.sigmoid(p.float())[0].cpu().numpy()
+
+
+@torch.inference_mode()
+def predict_file_ens(models, device, path, size: int, amp: bool = True):
+    """融合版单图推理：**解码一次**，多个模型各前向一次，概率取平均。
+
+    这是 predict.py 与 cost.py 共用的唯一推理函数（规则第 7 条）。
+    单模型时与 predict_file 逐位等价（sigmoid/1），因此不改变既有结论，
+    只是把"一个模型"泛化成"一组模型"。
+
+    复杂度：解码只做一次是关键。若每个模型各自调 predict_file，解码会重复 N 次，
+    B0+ConvNeXt 双模型会从 43ms 涨到 80ms 以上，直接顶到 100ms 红线。
+    """
+    from xray_io import read_image_sized
+
+    img = read_image_sized(Path(path), target=size)
+    if img is None:
+        raise RuntimeError(f"读不到 {path}（中文路径必须走 xray_io）")
+    x = get_val_fast(size)(img).unsqueeze(0).to(device, non_blocking=True)
+    use_amp = amp and device.type == "cuda"
+    acc = None
+    with torch.amp.autocast("cuda", enabled=use_amp):
+        for m in models:
+            s = torch.sigmoid(m(x).float())
+            acc = s if acc is None else acc + s
+    return (acc / len(models))[0].cpu().numpy()
 
 
 @torch.inference_mode()
@@ -116,8 +193,7 @@ def run_inference(ckpt, data_root, out="submission.csv", split="test",
     limit : 只跑前 N 张（冒烟测试用），None = 全量
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model, _, ma, meta = load_model(ckpt, device)
-    size = ma["img_size"]
+    models, size, metas, device = load_models(ckpt, device, amp=amp)
     use_amp = amp and device.type == "cuda"
 
     # 只借用 dataset 的索引能力（路径 / study_id / 标签），**像素一律读原图**，
@@ -136,7 +212,7 @@ def run_inference(ckpt, data_root, out="submission.csv", split="test",
     sids = []
     t0 = time.perf_counter()
     for i, (path, sid, y) in enumerate(items):
-        probs[i] = predict_file(model, device, path, size, amp=use_amp)
+        probs[i] = predict_file_ens(models, device, path, size, amp=use_amp)
         ys[i] = y
         sids.append(sid)
         if (i + 1) % 200 == 0 or i + 1 == n:

@@ -36,3 +36,8 @@ desktop.ini
 
 # ===== 诊断缓存（valid 预测结果，可重跑生成）=====
 runs/.cache_valid_pred/
+
+# ===== 融合权重暂存目录（runs/*/ 里的原件才是源）=====
+runs/best/
+submission_pkg/submission.csv
+submission.csv

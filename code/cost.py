@@ -34,8 +34,18 @@ from pathlib import Path
 
 import numpy as np
 
-from data import ID_OFFSET, NUM_CLASSES, study_of
-from predict import load_model, predict_file
+# 兼容两种摆放：开发时 cost.py 与模块同目录（code/），打包后 cost.py 可能被放在
+# 包根目录（附录A 的结构就是 root/cost.py + root/code/）。后者直接 import 会失败，
+# 所以按"脚本所在目录"和"脚本目录下的 code/"两个位置兜底查找。
+try:
+    from data import ID_OFFSET, NUM_CLASSES, study_of
+    from predict import load_models, predict_file_ens
+except ImportError:  # pragma: no cover - 仅打包布局触发
+    import sys as _sys
+
+    _sys.path.insert(0, str(Path(__file__).resolve().parent / "code"))
+    from data import ID_OFFSET, NUM_CLASSES, study_of
+    from predict import load_models, predict_file_ens
 
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 DEFAULT_GATE = 0.5
@@ -119,7 +129,7 @@ def main():
     ap.add_argument("submission", help="submission.csv 路径")
     ap.add_argument("pictures_100", help="100 张计时样本目录")
     ap.add_argument("pictures_5", help="5 张预热图目录")
-    ap.add_argument("--ckpt", default="runs/best/best.pt",
+    ap.add_argument("--ckpt", default="runs/best",
                     help="权重路径（同目录需有 meta.json）")
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--precision", choices=["fp16", "fp32"], default="fp16",
@@ -134,9 +144,8 @@ def main():
     torch = __import__("torch")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp = args.precision == "fp16" and device.type == "cuda"
-    model, device, ma, meta = load_model(args.ckpt, device)
-    size = ma["img_size"]
-    print(f"[配置] ckpt={args.ckpt} size={size} precision={args.precision} "
+    models, size, metas, device = load_models(args.ckpt, device, amp=amp)
+    print(f"[配置] ckpt={args.ckpt}（{len(models)} 个模型） size={size} precision={args.precision} "
           f"device={device} rounds={args.rounds}")
     print(f"[提示] submission.csv 必须由**同一精度**生成（predict.py "
           f"{'--amp' if amp else '--no-amp'}），否则概率漂移会触发不一致")
@@ -147,7 +156,7 @@ def main():
 
     # ---- 预热（不计成绩）----
     for p in warm:
-        predict_file(model, device, p, size, amp=amp)
+        predict_file_ens(models, device, p, size, amp=amp)
     print("[预热] 完成")
 
     # ---- 计时：batch=1 串行 × rounds 轮，端到端含读文件与后处理（逐张计时）----
@@ -157,7 +166,7 @@ def main():
         row_ms, probs = [], {}
         for p in timed:
             t0 = time.perf_counter()
-            probs[str(p)] = predict_file(model, device, p, size, amp=amp)
+            probs[str(p)] = predict_file_ens(models, device, p, size, amp=amp)
             row_ms.append((time.perf_counter() - t0) * 1000)
         per_img_ms_all.append(row_ms)
         probs_last = probs
