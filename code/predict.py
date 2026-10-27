@@ -18,12 +18,13 @@ cost.py 只 import 这三个函数，不复制任何逻辑。
 import argparse
 import csv
 import json
+import time
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from data import CLASS_IDS, NUM_CLASSES, PackDataset, VAL_TF, ValFast, XrayDataset
+from data import CLASS_IDS, NUM_CLASSES, VAL_TF, ValFast, XrayDataset
 from metrics import aggregate_study, macro_auc
 from model import build_model, replace_head
 
@@ -84,41 +85,73 @@ def predict_file(model, device, path, size: int, amp: bool = True):
 
 
 @torch.inference_mode()
-def run_inference(ckpt, data_root, out="submission.csv",
-                  split="test", batch_size=32, workers=4, amp=True, cache=None,
-                  pack=None):
-    """目录级推理（批量、高效版）：Dataset 读图 → 前向 → Study 聚合 → csv"""
+def run_inference(ckpt, data_root, out="submission.csv", split="test",
+                  amp=True, limit=None):
+    """目录级推理 → submission.csv（**唯一通路版**）
+
+    为什么不再走 DataLoader / PackDataset / 预缩放缓存
+    ---------------------------------------------------
+    《参赛规则补充说明》(2026-10-27) 第九条（三）硬性要求：
+
+        「需对 100 张样本逐张比对 cost.py 输出与最终提交的 submission.csv：
+          样本级结果（Pred_Label/Gate 二值判定及概率排序）必须完全一致，
+          不一致张数须为 0，出现 1 张及以上不一致即判定为结果不一致，
+          相关成绩不予认定。」
+
+    能保证这件事的只有一种写法：submission 与 cost.py 调用**同一个函数**、
+    读**同一批原始 jpg**、用**同一种精度**、**batch=1** 前向。
+
+    反例（我们踩过）：PackDataset 用 320×320 预缩放缓存 + FastAug，
+    cost.py 用 read_image_sized 在 DCT 域降采样到 448 再 resize——两条通路
+    的像素本来就不同，实测同权重 Study-AUC 差 0.008（0.7948 vs 0.7871），
+    排序必然变化 → 按新规直接判"不一致"，成绩不予认定。
+
+    代价：test 2218 张 × 约 20ms ≈ 45 秒。用 45 秒消除"成绩作废"风险，值得。
+    训练期选 best 仍可用 PackDataset（那只是选优，不进提交，不受此约束）。
+
+    参数
+    ----
+    limit : 只跑前 N 张（冒烟测试用），None = 全量
+    """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, _, ma, meta = load_model(ckpt, device)
+    size = ma["img_size"]
     use_amp = amp and device.type == "cuda"
 
-    if pack:
-        ds = PackDataset(pack, split=split, size=ma["img_size"], train=False)
-    else:
-        ds = XrayDataset(data_root, split=split, size=ma["img_size"], train=False,
-                         cache=cache)
-    loader = torch.utils.data.DataLoader(
-        ds, batch_size=batch_size, shuffle=False,
-        num_workers=workers, pin_memory=True)
+    # 只借用 dataset 的索引能力（路径 / study_id / 标签），**像素一律读原图**，
+    # 因此这里不传 cache，也不接受 pack。
+    ds = XrayDataset(data_root, split=split, size=size, train=False)
+    items = [(ds.img_root / rel, sid, y) for rel, sid, y in ds.rows]
+    if limit:
+        items = items[:limit]
+    n = len(items)
+    print(f"[推理] {split}: {n} 张图 / {len({s for _, s, _ in items})} 个 Study "
+          f"｜ 唯一通路（predict_file，batch=1，原图） ｜ precision="
+          f"{'fp16' if use_amp else 'fp32'}")
 
-    ys, ps, sids = [], [], []
-    for x, y, sid in loader:
-        with torch.amp.autocast("cuda", enabled=use_amp):
-            p = model(x.to(device, non_blocking=True))
-        ps.append(torch.sigmoid(p.float()).cpu())
-        ys.append(y)
-        sids += list(sid)
-    p_img = torch.cat(ps).numpy()
-    y_img = torch.cat(ys).numpy()
-    y_stu, p_stu = aggregate_study(y_img, p_img, sids)
+    probs = np.zeros((n, NUM_CLASSES), np.float32)
+    ys = np.zeros((n, NUM_CLASSES), np.float32)
+    sids = []
+    t0 = time.perf_counter()
+    for i, (path, sid, y) in enumerate(items):
+        probs[i] = predict_file(model, device, path, size, amp=use_amp)
+        ys[i] = y
+        sids.append(sid)
+        if (i + 1) % 200 == 0 or i + 1 == n:
+            el = time.perf_counter() - t0
+            print(f"  {i+1}/{n}  {el:.1f}s  ({(i+1)/el:.0f} 张/s)")
+
+    y_stu, p_stu = aggregate_study(ys, probs, sids)
     study_ids = list(dict.fromkeys(sids))
 
-    if y_img.max() > 0:                      # 带标注的 split 顺带报一次 AUC
+    if ys.max() > 0:                          # 带标注的 split 顺带报一次 AUC
         auc_stu, _ = macro_auc(y_stu, p_stu)
         print(f"[sanity] 该 split 带标注，Study 级 Macro-AUC = {auc_stu:.4f}")
 
     out = Path(out)
     # 官方赛项页「提交文件格式」示例表头：Subject_id | Study_id | Predict_class | Probability | Gate
+    # Gate 列**永远留空**：主指标 Macro-AUC 是纯排序指标，阈值不参与打分；
+    # 填了自定义 Gate 只会让一致性核验多一个"二值判定"失配维度。
     with out.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["Subject_id", "Study_id", "Predict_class", "Probability", "Gate"])
@@ -158,17 +191,16 @@ def main():
     ap.add_argument("--data-root", required=True,
                     help="数据集根（含 test.csv 与 test/ 目录）")
     ap.add_argument("--split", default="test", help="train/valid/test")
-    ap.add_argument("--cache", default=None, help="预缩放缓存根（tools/make_cache.py）")
-    ap.add_argument("--pack", default=None, help="打包目录（tools/pack_npy.py），推理更快")
     ap.add_argument("--out", default="submission.csv")
-    ap.add_argument("--batch-size", type=int, default=32)
-    ap.add_argument("--workers", type=int, default=0)
+    ap.add_argument("--limit", type=int, default=None,
+                    help="只跑前 N 张（冒烟测试），默认全量")
     ap.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True,
-                    help="fp16 推理（A6 申报精度；--no-amp 用 fp32）")
+                    help="fp16 推理（A6 申报精度；--no-amp 用 fp32）。"
+                         "⚠️ 必须与 cost.py 的 --precision 一致，否则概率漂移会"
+                         "触发一致性核验失败")
     args = ap.parse_args()
     run_inference(args.ckpt, args.data_root, args.out, split=args.split,
-                  batch_size=args.batch_size, workers=args.workers,
-                  amp=args.amp, cache=args.cache, pack=args.pack)
+                  amp=args.amp, limit=args.limit)
 
 
 if __name__ == "__main__":
