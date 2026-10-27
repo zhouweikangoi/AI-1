@@ -85,7 +85,7 @@ def main():
         row_ms, probs = [], {}
         for p in timed:
             t0 = time.perf_counter()
-            probs[p.name] = predict_file(model, device, p, size, amp=amp)
+            probs[str(p)] = predict_file(model, device, p, size, amp=amp)
             row_ms.append((time.perf_counter() - t0) * 1000)
         per_img_ms_all.append(row_ms)
         probs_last = probs
@@ -95,13 +95,15 @@ def main():
     # 每张取 3 轮均值 → 再对 100 张平均
     per_img_ms = np.mean(np.array(per_img_ms_all), axis=0)
     avg_ms = float(np.mean(per_img_ms))
-    keys = [p.name for p in timed]
+    keys = [str(p) for p in timed]
 
     # ---- 一致性校验：逐图概率 → Study 聚合 → 与 submission.csv 比对 ----
     sub = load_submission(args.submission)
     agg, cnt = defaultdict(lambda: np.zeros(NUM_CLASSES, np.float32)), defaultdict(int)
-    for name, p in probs_last.items():
-        sid = study_of(name)
+    for key, p in probs_last.items():
+        # 必须用完整路径推 Study_id：官方结构是 .../study_XXXXX/pic_XXXXX.jpg，
+        # 只传文件名会退化成 pic 主干，导致永远比对到 0 个 Study。
+        sid = study_of(key)
         agg[sid] += p
         cnt[sid] += 1
     mismatch = 0

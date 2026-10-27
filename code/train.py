@@ -64,9 +64,11 @@ def main():
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--pos-weight", choices=["auto", "none"], default="auto",
                     help="加权BCE：按类别频率倒数，截断到[1,10]——过强会伤AUC")
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--cache", default=None,
-                    help="预缩放缓存根（tools/make_cache.py 生成，加速 IO）")
+                    help="预缩放缓存根（tools/make_cache.py 生成）")
+    ap.add_argument("--pack", default=None,
+                    help="打包目录（tools/pack_npy.py 生成）——比 --cache 快一个数量级，优先用")
     ap.add_argument("--tag", default=None, help="输出目录名；缺省按配置自动生成")
     ap.add_argument("--out-root", default="runs")
     args = ap.parse_args()
@@ -82,7 +84,7 @@ def main():
 
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
-        workers=args.workers, cache=args.cache)
+        workers=args.workers, cache=args.cache, pack=args.pack)
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
           f"验证 {len(va_ds)} 图 / {va_ds.n_study} Study")
 

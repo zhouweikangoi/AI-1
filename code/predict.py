@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from data import CLASS_IDS, NUM_CLASSES, XrayDataset, VAL_TF
+from data import CLASS_IDS, NUM_CLASSES, PackDataset, VAL_TF, ValFast, XrayDataset
 from metrics import aggregate_study, macro_auc
 from model import build_model, replace_head
 
@@ -50,18 +50,33 @@ def load_model(ckpt: Path, device=None, amp: bool = True):
     return model, device, ma, meta
 
 
+_VF_CACHE = {}
+
+
+def get_val_fast(size: int):
+    """缓存 ValFast 实例（cost.py 的计时循环里每张调一次）"""
+    if size not in _VF_CACHE:
+        _VF_CACHE[size] = ValFast(size)
+    return _VF_CACHE[size]
+
+
 @torch.inference_mode()
 def predict_file(model, device, path, size: int, amp: bool = True):
     """端到端单图：读文件 → 预处理 → 前向 → sigmoid 概率[10]。
-    计时口径（规则第7条）覆盖从"读取图片文件"到"得到预测结果"全程。"""
-    from PIL import Image
-    from xray_io import read_image
+    计时口径（规则第7条）覆盖从"读取图片文件"到"得到预测结果"全程。
 
-    img = read_image(Path(path))
+    ⚠️ 这里是 100ms 红线的关键路径（实测优化，见 11-数据管线性能诊断.md）：
+      旧实现：cv2 全解码 32ms + BGR→RGB 整图拷贝 + PIL Resize(3000→224) + ToTensor
+              → 端到端 198ms，直接超时
+      新实现：JPEG 降采样解码（DCT 域出 1/4 尺寸）+ cv2.resize 到 224 + tensor 归一化
+              → 端到端约 20ms
+    """
+    from xray_io import read_image_sized
+
+    img = read_image_sized(Path(path), target=size * 2)
     if img is None:
-        raise RuntimeError(f"读不到 {path}（中文路径必须走 xray_io.read_image）")
-    img = Image.fromarray(img[:, :, ::-1])  # BGR→RGB
-    x = get_val_tf(size)(img).unsqueeze(0).to(device, non_blocking=True)
+        raise RuntimeError(f"读不到 {path}（中文路径必须走 xray_io）")
+    x = get_val_fast(size)(img).unsqueeze(0).to(device, non_blocking=True)
     use_amp = amp and device.type == "cuda"
     with torch.amp.autocast("cuda", enabled=use_amp):
         p = model(x)
@@ -70,14 +85,18 @@ def predict_file(model, device, path, size: int, amp: bool = True):
 
 @torch.inference_mode()
 def run_inference(ckpt, data_root, out="submission.csv",
-                  split="test", batch_size=32, workers=4, amp=True, cache=None):
+                  split="test", batch_size=32, workers=4, amp=True, cache=None,
+                  pack=None):
     """目录级推理（批量、高效版）：Dataset 读图 → 前向 → Study 聚合 → csv"""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, _, ma, meta = load_model(ckpt, device)
     use_amp = amp and device.type == "cuda"
 
-    ds = XrayDataset(data_root, split=split, size=ma["img_size"], train=False,
-                     cache=cache)
+    if pack:
+        ds = PackDataset(pack, split=split, size=ma["img_size"], train=False)
+    else:
+        ds = XrayDataset(data_root, split=split, size=ma["img_size"], train=False,
+                         cache=cache)
     loader = torch.utils.data.DataLoader(
         ds, batch_size=batch_size, shuffle=False,
         num_workers=workers, pin_memory=True)
@@ -140,15 +159,16 @@ def main():
                     help="数据集根（含 test.csv 与 test/ 目录）")
     ap.add_argument("--split", default="test", help="train/valid/test")
     ap.add_argument("--cache", default=None, help="预缩放缓存根（tools/make_cache.py）")
+    ap.add_argument("--pack", default=None, help="打包目录（tools/pack_npy.py），推理更快")
     ap.add_argument("--out", default="submission.csv")
     ap.add_argument("--batch-size", type=int, default=32)
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True,
                     help="fp16 推理（A6 申报精度；--no-amp 用 fp32）")
     args = ap.parse_args()
     run_inference(args.ckpt, args.data_root, args.out, split=args.split,
                   batch_size=args.batch_size, workers=args.workers,
-                  amp=args.amp, cache=args.cache)
+                  amp=args.amp, cache=args.cache, pack=args.pack)
 
 
 if __name__ == "__main__":
