@@ -21,6 +21,13 @@ cache*/
 tmp/
 *.log
 
+# ===== IDE =====
+.idea/
+*.iml
+
+# ===== 编辑期残留 =====
+*.locked
+
 # ===== 系统杂项 =====
 Thumbs.db
 desktop.ini
