@@ -1,0 +1,49 @@
+{
+  "args": {
+    "data_root": "data/raw/cxr_first",
+    "model": "resnet50",
+    "pretrained": true,
+    "img_size": 320,
+    "batch_size": 32,
+    "epochs": 10,
+    "warmup_epochs": 1,
+    "lr": 5e-05,
+    "weight_decay": 0.001,
+    "pos_weight": "auto",
+    "pos_weight_cap": 5.0,
+    "dropout": 0.3,
+    "strong_aug": true,
+    "workers": 0,
+    "cache": null,
+    "pack": "data/pack320",
+    "tag": "v4_r50_320",
+    "out_root": "runs"
+  },
+  "n_params": 23528522,
+  "size_mb_fp32": 94.114088,
+  "best_auc": 0.7246884849274107,
+  "history": [
+    {
+      "epoch": 1,
+      "loss": 0.7951,
+      "lr": 5e-05,
+      "auc_image": 0.7413,
+      "auc_study": 0.7247,
+      "f1_study@0.5": 0.3236,
+      "sec": 259.0
+    }
+  ],
+  "best_epoch": 1,
+  "per_class_auc_study": [
+    0.6189620758483034,
+    0.6818899191161965,
+    0.6995293865982137,
+    0.6423644679110583,
+    0.8486968209443665,
+    0.6952921782063389,
+    0.6971440352269368,
+    0.6688763312323407,
+    0.8511076152561963,
+    0.843022018934156
+  ]
+}

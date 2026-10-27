@@ -41,3 +41,6 @@ runs/.cache_valid_pred/
 runs/best/
 submission_pkg/submission.csv
 submission.csv
+
+# ===== TTA/融合实验缓存（可重跑生成）=====
+runs/.cache_tta/

@@ -422,10 +422,18 @@ def _worker_init(_worker_id):
 
 def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   cache=None, splits=("train", "valid"), pack=None,
-                  strong=False):
+                  strong=False, view_weight=None):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
     pack 优先：给了 --pack 就走 memmap，速度差一个数量级（见 PackDataset 注释）。
+
+    view_weight : {"AP": 1.5} 形式，对指定体位的训练样本做**过采样**。
+        动机（2026-10-28 实测）：valid 上模型在 AP 体位只有 0.7411，PA 0.8653、
+        LATERAL 0.8906；而 test 的主导体位里 AP 占 **63.8%**（train 仅 40.0%）。
+        也就是说模型最差的那个体位，恰好在测试集里被放大了 —— 这是当前
+        线上分数偏低的主因，比模型容量更值得优化。
+        AP×1.5 后训练集内 AP 有效占比 40%→50%，向 test 靠拢但不至于让
+        PA/LATERAL 严重欠采样（直接按 63.8% 对齐需要 ×2.64，太激进）。
     """
     if pack:
         tr = PackDataset(pack, splits[0], size, train=True, strong=strong)
@@ -437,7 +445,23 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   persistent_workers=workers > 0, pin_memory=True,
                   prefetch_factor=4 if workers > 0 else None,
                   worker_init_fn=_worker_init if workers > 0 else None)
-    tr_loader = torch.utils.data.DataLoader(tr, shuffle=True, drop_last=False, **common)
+    if view_weight:
+        df = pd.read_csv(f"{data_root}/{splits[0]}.csv",
+                         encoding="utf-8-sig", dtype=str)
+        vp = df.groupby("Study_id").ViewPosition.agg(
+            lambda x: x.fillna("NA").iloc[0]).to_dict()
+        w = np.array([view_weight.get(vp.get(sid, "NA"), 1.0)
+                      for _, sid, _ in tr.rows], np.float64)
+        n_ap = int((w > 1.0).sum())
+        print(f"[采样] 体位过采样 {view_weight}：命中 {n_ap}/{len(w)} 张，"
+              f"权重合计 {w.sum():.0f}（≈{w.sum()/len(w):.2f}x 总样本量）")
+        sampler = torch.utils.data.WeightedRandomSampler(
+            torch.as_tensor(w), num_samples=len(tr), replacement=True)
+        tr_loader = torch.utils.data.DataLoader(tr, sampler=sampler,
+                                                drop_last=False, **common)
+    else:
+        tr_loader = torch.utils.data.DataLoader(tr, shuffle=True, drop_last=False,
+                                                **common)
     va_loader = torch.utils.data.DataLoader(va, shuffle=False, **common)
     # 单进程时套预取线程，让取数与 GPU 计算重叠（多进程时 DataLoader 自带预取）
     if workers == 0:

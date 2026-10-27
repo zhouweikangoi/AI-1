@@ -10,19 +10,23 @@ predict.py 调用**相同的**模型加载逻辑。训练侧与推理侧共用�
     efficientnet_b0  IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
     resnet50         IMAGENET1K_V2  BSD-3-Clause(torchvision)  ✅通用自然图像
     convnext_tiny    IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
+    densenet121      IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
 """
 import torch.nn as nn
-from torchvision.models import convnext_tiny, efficientnet_b0, resnet50
+from torchvision.models import (convnext_tiny, densenet121, efficientnet_b0,
+                                resnet50)
 
 from data import NUM_CLASSES
 
-HEADS = {"efficientnet_b0": 1280, "resnet50": 2048, "convnext_tiny": 768}
+HEADS = {"efficientnet_b0": 1280, "resnet50": 2048, "convnext_tiny": 768,
+         "densenet121": 1024}
 
 # 权重代号 → torchvision 下载 URL（登记 A2 用）；许可证均为 BSD-3-Clause（非NC✅）
 WEIGHTS_URL = {
     "efficientnet_b0": "https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth",
     "resnet50": "https://download.pytorch.org/models/resnet50-11ad3fa6.pth",
     "convnext_tiny": "https://download.pytorch.org/models/convnext_tiny-983f1562.pth",
+    "densenet121": "https://download.pytorch.org/models/densenet121-a639ec97.pth",
 }
 
 
@@ -34,6 +38,8 @@ def build_model(name: str, pretrained: bool):
         m = resnet50(weights="IMAGENET1K_V2" if pretrained else None)
     elif name == "convnext_tiny":
         m = convnext_tiny(weights="IMAGENET1K_V1" if pretrained else None)
+    elif name == "densenet121":
+        m = densenet121(weights="IMAGENET1K_V1" if pretrained else None)
     else:
         raise ValueError(name)
     return m
@@ -46,6 +52,7 @@ def replace_head(model, name, dropout: float = 0.2):
     ⚠️ 各骨干的分类器结构不一样，不能一律取 classifier[1]：
         efficientnet_b0 : Sequential(Dropout, Linear)          → [1] 是 Linear
         convnext_tiny   : Sequential(LayerNorm2d, Flatten, Linear) → [1] 是 Flatten
+        densenet121     : Linear（单层，不能 enumerate）        → 整体替换
     原先硬编码 [1] 导致 convnext_tiny 直接 AttributeError，现改为定位最后一个 Linear。
     """
     if name == "resnet50":
@@ -53,11 +60,13 @@ def replace_head(model, name, dropout: float = 0.2):
                                  nn.Linear(model.fc.in_features, NUM_CLASSES))
         return model
 
-    if name == "efficientnet_b0":
-        # ⚠️ 必须保持"整体替换 classifier"的写法：v0/v1/v2 的权重是以
+    if name in ("efficientnet_b0", "densenet121"):
+        # ⚠️ efficientnet_b0 必须保持"整体替换 classifier"的写法：v0/v1/v2 的权重是以
         # classifier.1.weight 这组 key 存的，改成原地替换会变成 classifier.1.1.weight
         # 导致已有 ckpt 全部加载失败。
-        in_f = model.classifier[1].in_features
+        # densenet121 的 classifier 本身就是单层 Linear，也只能整体替换。
+        in_f = model.classifier.in_features if name == "densenet121" \
+            else model.classifier[1].in_features
         model.classifier = nn.Sequential(nn.Dropout(dropout),
                                          nn.Linear(in_f, NUM_CLASSES))
         return model
