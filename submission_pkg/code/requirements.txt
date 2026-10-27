@@ -1,0 +1,10 @@
+# 官方复现环境（规则·服务器参数）：Python 3.12 + CUDA 12.8 + cuDNN 9（容器内置）
+# 提交包里的 requirements.txt 必须对齐官方环境，不是本地开发环境！
+# 本地开发用的是 torch 2.14+cu126 / Python 3.10，仅用于训练，勿写入本文件。
+
+torch==2.10.0
+torchvision==0.25.0
+numpy>=1.26,<3
+pandas>=2.0,<3
+scikit-learn>=1.4
+Pillow>=10.0

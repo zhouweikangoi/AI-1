@@ -1,0 +1,74 @@
+{
+  "args": {
+    "data_root": "data/mock",
+    "model": "efficientnet_b0",
+    "pretrained": false,
+    "img_size": 224,
+    "batch_size": 32,
+    "epochs": 3,
+    "warmup_epochs": 1,
+    "lr": 0.0001,
+    "weight_decay": 0.0001,
+    "pos_weight": "auto",
+    "workers": 2,
+    "tag": "smoke_scratch",
+    "out_root": "runs"
+  },
+  "n_params": 4020358,
+  "size_mb_fp32": 16.081432,
+  "best_auc": 0.5866563868688651,
+  "history": [
+    {
+      "epoch": 1,
+      "loss": 0.9908,
+      "lr": 0.0001,
+      "auc_image": 0.5078,
+      "auc_study": 0.5152,
+      "f1_study@0.5": 0.0,
+      "sec": 178.0
+    },
+    {
+      "epoch": 2,
+      "loss": 0.9796,
+      "lr": 5e-05,
+      "auc_image": 0.4909,
+      "auc_study": 0.4872,
+      "f1_study@0.5": 0.0,
+      "sec": 1.6
+    },
+    {
+      "epoch": 3,
+      "loss": 0.9777,
+      "lr": 0.0,
+      "auc_image": 0.5615,
+      "auc_study": 0.5867,
+      "f1_study@0.5": 0.0214,
+      "sec": 1.6
+    }
+  ],
+  "best_epoch": 3,
+  "per_class_auc_study": [
+    0.5571999999999999,
+    0.6037868162692848,
+    0.612618724559023,
+    0.5883516483516483,
+    0.6462891462891464,
+    0.5786210317460317,
+    0.5455043859649124,
+    0.5157342657342657,
+    0.5544507575757577,
+    0.6640070921985815
+  ],
+  "norm": {
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  }
+}

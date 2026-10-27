@@ -1,0 +1,28 @@
+# ===== 数据（体积巨大，绝不入库；队友自行从网盘下载）=====
+data/
+*.zip
+
+# ===== 训练产物（权重文件不入库，只保留 meta.json 作为实验记录）=====
+runs/**/*.pt
+runs/**/*.pth
+runs/**/*.onnx
+*.pt
+*.pth
+
+# ===== 本地缓存与虚拟环境 =====
+.workbuddy/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.cache/
+cache*/
+tmp/
+*.log
+
+# ===== 系统杂项 =====
+Thumbs.db
+desktop.ini
+.DS_Store
+~$*
