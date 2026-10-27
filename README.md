@@ -1,7 +1,7 @@
 # 人工智能挑战赛 工作区总览
 
 > **2026年第八届全国高校计算机能力挑战赛·人工智能挑战赛**
-> 创建日期：2026-10-25 ｜ 更新：2026-10-27 ｜ 状态：🔴 **管线就绪，数据未落盘**（距省赛截止 **17天**）
+> 创建日期：2026-10-25 ｜ 更新：2026-10-27 ｜ 状态：🟡 **数据已落盘并体检完成，v0 待训**（距省赛截止 **17天**）
 
 ---
 
@@ -62,3 +62,72 @@
 
 > ✅ 2026-10-27：**ImageNet 预训练权重已确认合规**（"通用自然图像"），主线走迁移学习，从零训练仅作消融对照。
 > ⚠️ 医学预训练权重（CheXpert/MIMIC/NIH）仍属外部标注数据，禁止使用。
+
+---
+
+## 六、队友上手：数据准备与最小可跑流程（2026-10-27 更新）
+
+> 仓库里**不含数据**（33,984 张图约 55GB，走 `.gitignore` 排除）。数据由各自从官方网盘下载。
+
+### 6.1 目录约定（必须严格一致，代码按此路径写死）
+
+```
+人工智能挑战赛/
+├── data/
+│   ├── cxr_first.zip          # 官方原始压缩包（55.23 GB）
+│   ├── raw/cxr_first/         # 解压后
+│   │   ├── train.csv  valid.csv  test.csv
+│   │   ├── train/subject_XXXXX/study_XXXXX/pic_XXXXXX.jpg
+│   │   ├── valid/subject_XXXXX/study_XXXXX/pic_XXXXXX.jpg
+│   │   └── test /subject_XXXXX/study_XXXXX/pic_XXXXXX.jpg
+│   └── cache320/              # 预缩放缓存（可选，但强烈建议）
+└── runs/                      # 训练产物（*.pt 不入库，meta.json 入库）
+```
+
+### 6.2 三步准备
+
+```bash
+# ① 不解压先体检（秒级，确认包完整）
+python tools/prepare_data.py --zip data/cxr_first.zip --probe
+
+# ② 解压到 data/raw（可中断续跑，实测约 5 分钟）
+python tools/prepare_data.py --zip data/cxr_first.zip --extract --dest data/raw
+
+# ③ 建 320px 预缩放缓存（实测 6.4 分钟，把 30ms/张的原图 IO 降到 1ms 级）
+python tools/make_cache.py --root data/raw/cxr_first --out data/cache320 --size 320
+```
+
+### 6.3 训练与出提交
+
+```bash
+python code/train.py --data-root data/raw/cxr_first --cache data/cache320 \
+    --epochs 5 --img-size 224 --batch-size 32 --workers 8 --tag v0_b0_224_pre
+
+python code/predict.py --ckpt runs/v0_b0_224_pre/best.pt \
+    --data-root data/raw/cxr_first --cache data/cache320 --out submission.csv
+```
+
+### 6.4 官方类别表（务必记住：id 从 **1** 开始，不是 0）
+
+| id | 中文 | English | train 占比 |
+|---|---|---|---|
+| 1 | 纵膈心影增大 | Enlarged Cardiomediastinum | 3.4% |
+| 2 | 气胸 | Pneumothorax | 4.9% |
+| 3 | 肺部实变 | Consolidation | 5.1% |
+| 4 | 肺炎 | Pneumonia | 7.8% |
+| 5 | 肺水肿 | Edema | 13.0% |
+| 6 | 心影扩大 | Cardiomegaly | 21.0% |
+| 7 | 肺不张 | Atelectasis | 21.4% |
+| 8 | 肺部阴影 | Lung Opacity | 24.4% |
+| 9 | 胸腔积液 | Pleural Effusion | 25.1% |
+| 10 | 无异常发现 | No Finding | 36.1%（与 1-9 互斥） |
+
+### 6.5 提交格式（官方示例原文）
+
+```
+Subject_id, Study_id, Predict_class, Probability, Gate
+```
+
+- 每个 Study_id 必须**恰好 10 行**（类别 id 1-10 全覆盖）
+- `Probability` ∈ [0,1]；`Gate` 用默认阈值 0.5 时**留空**
+- `code/predict.py` 自带格式自检，不通过会直接报错
