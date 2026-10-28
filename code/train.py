@@ -90,6 +90,72 @@ def study_mil_loss(logits, y, sids, pos_weight=None):
     return elem.mean()
 
 
+def pairwise_auc_loss(logits, target):
+    """逐类别成对排序损失（RankNet 形式）。
+
+    直接优化"正样本打分应高于负样本"这一 AUC 本质，而不是像 BCE 那样
+    对每个元素独立算似然。只在同时含正负样本的类别上统计。
+    """
+    loss_list = []
+    for c in range(logits.shape[1]):
+        t = target[:, c]
+        pos = logits[t > 0.5, c]
+        neg = logits[t <= 0.5, c]
+        if pos.numel() == 0 or neg.numel() == 0:
+            continue
+        # fp32：fp16 下 softplus(-d) 在 d 稍大时直接下溢，梯度会变 0
+        d = pos.float().unsqueeze(1) - neg.float().unsqueeze(0)
+        loss_list.append(nn.functional.softplus(-d).mean())
+    if not loss_list:
+        return logits.sum() * 0.0
+    return torch.stack(loss_list).mean()
+
+
+class FocalLoss(nn.Module):
+    """Focal：按 (1-p_t)^γ 压低"已判对"样本的权重，把梯度集中到难样本。
+
+    针对本赛题 9 类阳性率普遍 5~20% 的不平衡，且噪声标签下
+    "易样本"里混着错标样本，压低它们通常有益。
+    """
+
+    def __init__(self, gamma=2.0, pos_weight=None):
+        super().__init__()
+        self.gamma = gamma
+        self.pw = pos_weight
+
+    def forward(self, logits, target):
+        bce = nn.functional.binary_cross_entropy_with_logits(
+            logits, target, pos_weight=self.pw, reduction="none")
+        p = torch.sigmoid(logits)
+        pt = target * p + (1 - target) * (1 - p)
+        return ((1 - pt).pow(self.gamma) * bce).mean()
+
+
+class AucMarginLoss(nn.Module):
+    """BCE + λ·成对排序损失。保留 BCE 的稳定收敛，同时注入 AUC 排序信号。"""
+
+    def __init__(self, base, lam=1.0):
+        super().__init__()
+        self.base = base
+        self.lam = lam
+
+    def forward(self, logits, target):
+        return self.base(logits, target) + self.lam * pairwise_auc_loss(
+            logits, target)
+
+
+def build_criterion(kind, pw_t, focal_gamma=2.0, auc_lambda=1.0):
+    """按 --loss 构造训练目标。bce 是历史默认值（全部旧实验都用它）。"""
+    if kind == "bce":
+        return nn.BCEWithLogitsLoss(pos_weight=pw_t)
+    if kind == "focal":
+        return FocalLoss(gamma=focal_gamma, pos_weight=pw_t)
+    if kind == "auc":
+        return AucMarginLoss(nn.BCEWithLogitsLoss(pos_weight=pw_t),
+                             lam=auc_lambda)
+    raise ValueError(f"未知损失 {kind}")
+
+
 
 class EMA:
     """参数指数滑动平均。噪声标签场景下比"选某一轮的权重"稳，通常 +0.3~1 个点。
@@ -244,6 +310,11 @@ def main():
     ap.add_argument("--ema-decay", type=float, default=0.999)
     ap.add_argument("--save-last", type=int, default=0,
                     help="保留最近 K 轮权重为 epNN.pt，供预测级集成（0=不保留）")
+    ap.add_argument("--loss", choices=["bce", "focal", "auc"], default="bce",
+                    help="训练目标：bce（历史默认）/ focal（压低易样本）/ "
+                         "auc（BCE + 成对排序，直接优化 AUC）")
+    ap.add_argument("--focal-gamma", type=float, default=2.0)
+    ap.add_argument("--auc-lambda", type=float, default=1.0)
     ap.add_argument("--init", default=None,
                     help="额外初始化权重（torchvision 架构的 state_dict）。用于加载 "
                          "ImageNet-12k/22k 预训练——torchvision 只发布 1k 版本，"
@@ -333,7 +404,10 @@ def main():
         pw_t = torch.tensor(pw, dtype=torch.float32, device=device)
     else:
         pw_t = None
-    crit = nn.BCEWithLogitsLoss(pos_weight=pw_t)
+    crit = build_criterion(args.loss, pw_t, args.focal_gamma, args.auc_lambda)
+    print(f"[损失] 目标 = {args.loss}" +
+          (f" γ={args.focal_gamma}" if args.loss == "focal" else "") +
+          (f" λ={args.auc_lambda}" if args.loss == "auc" else ""))
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr,
                             weight_decay=args.weight_decay)

@@ -10,22 +10,26 @@ predict.py 调用**相同的**模型加载逻辑。训练侧与推理侧共用�
     efficientnet_b0  IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
     resnet50         IMAGENET1K_V2  BSD-3-Clause(torchvision)  ✅通用自然图像
     convnext_tiny    IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
+    convnext_small   IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
+    convnext_base    IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
     densenet121      IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
 """
 import torch.nn as nn
-from torchvision.models import (convnext_tiny, densenet121, efficientnet_b0,
-                                resnet50)
+from torchvision.models import (convnext_base, convnext_small, convnext_tiny,
+                                densenet121, efficientnet_b0, resnet50)
 
 from data import NUM_CLASSES
 
 HEADS = {"efficientnet_b0": 1280, "resnet50": 2048, "convnext_tiny": 768,
-         "densenet121": 1024}
+         "convnext_small": 768, "convnext_base": 1024, "densenet121": 1024}
 
 # 权重代号 → torchvision 下载 URL（登记 A2 用）；许可证均为 BSD-3-Clause（非NC✅）
 WEIGHTS_URL = {
     "efficientnet_b0": "https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth",
     "resnet50": "https://download.pytorch.org/models/resnet50-11ad3fa6.pth",
     "convnext_tiny": "https://download.pytorch.org/models/convnext_tiny-983f1562.pth",
+    "convnext_small": "https://download.pytorch.org/models/convnext_small-0c510722.pth",
+    "convnext_base": "https://download.pytorch.org/models/convnext_base-6075fbad.pth",
     "densenet121": "https://download.pytorch.org/models/densenet121-a639ec97.pth",
 }
 
@@ -38,6 +42,10 @@ def build_model(name: str, pretrained: bool):
         m = resnet50(weights="IMAGENET1K_V2" if pretrained else None)
     elif name == "convnext_tiny":
         m = convnext_tiny(weights="IMAGENET1K_V1" if pretrained else None)
+    elif name == "convnext_small":
+        m = convnext_small(weights="IMAGENET1K_V1" if pretrained else None)
+    elif name == "convnext_base":
+        m = convnext_base(weights="IMAGENET1K_V1" if pretrained else None)
     elif name == "densenet121":
         m = densenet121(weights="IMAGENET1K_V1" if pretrained else None)
     else:
