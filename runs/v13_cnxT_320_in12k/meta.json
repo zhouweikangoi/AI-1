@@ -1,0 +1,182 @@
+{
+  "args": {
+    "data_root": "data/raw/cxr_first",
+    "model": "convnext_tiny",
+    "pretrained": true,
+    "img_size": 320,
+    "batch_size": 16,
+    "epochs": 10,
+    "warmup_epochs": 1,
+    "lr": 0.0002,
+    "weight_decay": 0.001,
+    "pos_weight": "auto",
+    "pos_weight_cap": 5.0,
+    "dropout": 0.15,
+    "strong_aug": false,
+    "workers": 0,
+    "view_weight": null,
+    "select_by": "view",
+    "cache": null,
+    "pack": "data/pack320",
+    "tag": "v13_cnxT_320_in12k",
+    "out_root": "runs",
+    "study_mil": false,
+    "study_batch": 16,
+    "ema": true,
+    "ema_decay": 0.999,
+    "init": "runs/init/cnxT_in12k_ft_1k_224.pt"
+  },
+  "n_params": 27827818,
+  "size_mb_fp32": 111.311272,
+  "best_auc": 0.7995237995303295,
+  "history": [
+    {
+      "epoch": 1,
+      "loss": 0.7341,
+      "lr": 0.0002,
+      "auc_image": 0.7622,
+      "auc_study": 0.7462,
+      "auc_view": 0.7193,
+      "select_score": 0.7193,
+      "weights": "ema",
+      "f1_study@0.5": 0.3345,
+      "sec": 286.5
+    },
+    {
+      "epoch": 2,
+      "loss": 0.6891,
+      "lr": 0.00019396926207859084,
+      "auc_image": 0.7766,
+      "auc_study": 0.7633,
+      "auc_view": 0.7387,
+      "select_score": 0.7387,
+      "weights": "ema",
+      "f1_study@0.5": 0.3512,
+      "sec": 239.8
+    },
+    {
+      "epoch": 3,
+      "loss": 0.6711,
+      "lr": 0.0001766044443118978,
+      "auc_image": 0.78,
+      "auc_study": 0.7675,
+      "auc_view": 0.7411,
+      "select_score": 0.7411,
+      "weights": "ema",
+      "f1_study@0.5": 0.3732,
+      "sec": 242.6
+    },
+    {
+      "epoch": 4,
+      "loss": 0.6536,
+      "lr": 0.00015000000000000001,
+      "auc_image": 0.7869,
+      "auc_study": 0.7759,
+      "auc_view": 0.7496,
+      "select_score": 0.7496,
+      "weights": "ema",
+      "f1_study@0.5": 0.401,
+      "sec": 237.4
+    },
+    {
+      "epoch": 5,
+      "loss": 0.6328,
+      "lr": 0.00011736481776669306,
+      "auc_image": 0.7955,
+      "auc_study": 0.7859,
+      "auc_view": 0.7594,
+      "select_score": 0.7594,
+      "weights": "ema",
+      "f1_study@0.5": 0.427,
+      "sec": 237.0
+    },
+    {
+      "epoch": 6,
+      "loss": 0.6072,
+      "lr": 8.263518223330697e-05,
+      "auc_image": 0.802,
+      "auc_study": 0.7925,
+      "auc_view": 0.7628,
+      "select_score": 0.7628,
+      "weights": "ema",
+      "f1_study@0.5": 0.4284,
+      "sec": 234.7
+    },
+    {
+      "epoch": 7,
+      "loss": 0.5724,
+      "lr": 4.999999999999998e-05,
+      "auc_image": 0.8072,
+      "auc_study": 0.7987,
+      "auc_view": 0.7686,
+      "select_score": 0.7686,
+      "weights": "ema",
+      "f1_study@0.5": 0.4277,
+      "sec": 236.1
+    },
+    {
+      "epoch": 8,
+      "loss": 0.5256,
+      "lr": 2.339555568810221e-05,
+      "auc_image": 0.8061,
+      "auc_study": 0.799,
+      "auc_view": 0.7681,
+      "select_score": 0.7681,
+      "weights": "ema",
+      "f1_study@0.5": 0.4335,
+      "sec": 235.8
+    },
+    {
+      "epoch": 9,
+      "loss": 0.4783,
+      "lr": 6.030737921409169e-06,
+      "auc_image": 0.8018,
+      "auc_study": 0.7995,
+      "auc_view": 0.7687,
+      "select_score": 0.7687,
+      "weights": "raw",
+      "f1_study@0.5": 0.4355,
+      "sec": 236.5
+    },
+    {
+      "epoch": 10,
+      "loss": 0.4477,
+      "lr": 0.0,
+      "auc_image": 0.7994,
+      "auc_study": 0.7978,
+      "auc_view": 0.7675,
+      "select_score": 0.7675,
+      "weights": "raw",
+      "f1_study@0.5": 0.4352,
+      "sec": 235.5
+    }
+  ],
+  "best_score": 0.7687475452623784,
+  "select_by": "view",
+  "best_epoch": 9,
+  "best_weights": "raw",
+  "per_class_auc_study": [
+    0.7324351297405188,
+    0.8316893535871639,
+    0.7913925878389219,
+    0.7406856547928905,
+    0.8628155680224404,
+    0.7729260897658929,
+    0.7860904946397174,
+    0.7034086792726219,
+    0.9039135739052268,
+    0.8698808637379002
+  ],
+  "norm": {
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  }
+}

@@ -144,8 +144,8 @@ def main():
     torch = __import__("torch")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp = args.precision == "fp16" and device.type == "cuda"
-    models, size, metas, device = load_models(args.ckpt, device, amp=amp)
-    print(f"[配置] ckpt={args.ckpt}（{len(models)} 个模型） size={size} precision={args.precision} "
+    models, sizes, metas, device = load_models(args.ckpt, device, amp=amp)
+    print(f"[配置] ckpt={args.ckpt}（{len(models)} 个模型） size={sizes} precision={args.precision} "
           f"device={device} rounds={args.rounds}")
     print(f"[提示] submission.csv 必须由**同一精度**生成（predict.py "
           f"{'--amp' if amp else '--no-amp'}），否则概率漂移会触发不一致")
@@ -156,7 +156,7 @@ def main():
 
     # ---- 预热（不计成绩）----
     for p in warm:
-        predict_file_ens(models, device, p, size, amp=amp)
+        predict_file_ens(models, device, p, sizes, amp=amp)
     print("[预热] 完成")
 
     # ---- 计时：batch=1 串行 × rounds 轮，端到端含读文件与后处理（逐张计时）----
@@ -166,7 +166,7 @@ def main():
         row_ms, probs = [], {}
         for p in timed:
             t0 = time.perf_counter()
-            probs[str(p)] = predict_file_ens(models, device, p, size, amp=amp)
+            probs[str(p)] = predict_file_ens(models, device, p, sizes, amp=amp)
             row_ms.append((time.perf_counter() - t0) * 1000)
         per_img_ms_all.append(row_ms)
         probs_last = probs

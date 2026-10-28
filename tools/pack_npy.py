@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "code"))
-from xray_io import read_image  # noqa: E402
+from xray_io import read_image_sized  # noqa: E402
 
 
 def pack_split(raw_root: Path, cache_root: Path, split: str, out: Path, size: int):
@@ -46,7 +46,10 @@ def pack_split(raw_root: Path, cache_root: Path, split: str, out: Path, size: in
         src = cache_root / split / rel
         if not src.exists():
             src = raw_root / split / rel
-        img = read_image(src)                      # BGR
+        # 用降采样解码：原图中位 2544px，全解码 32.5ms/张（实测 6.3 张/s，
+        # 30344 张要 80 分钟）；按目标边长选档位解码约 20ms，快 3 倍以上。
+        # 与推理通路 read_image_sized 同一套语义，pack 内容与线上一致。
+        img = read_image_sized(src, size)
         if img is None:
             raise RuntimeError(f"读不到 {src}")
         if img.shape[0] != size or img.shape[1] != size:

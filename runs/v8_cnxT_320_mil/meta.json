@@ -1,0 +1,57 @@
+{
+  "args": {
+    "data_root": "data/raw/cxr_first",
+    "model": "convnext_tiny",
+    "pretrained": true,
+    "img_size": 320,
+    "batch_size": 16,
+    "epochs": 10,
+    "warmup_epochs": 1,
+    "lr": 0.0002,
+    "weight_decay": 0.001,
+    "pos_weight": "auto",
+    "pos_weight_cap": 5.0,
+    "dropout": 0.15,
+    "strong_aug": false,
+    "workers": 0,
+    "view_weight": null,
+    "select_by": "view",
+    "cache": null,
+    "pack": "data/pack320",
+    "tag": "v8_cnxT_320_mil",
+    "out_root": "runs",
+    "study_mil": true,
+    "study_batch": 16
+  },
+  "n_params": 27827818,
+  "size_mb_fp32": 111.311272,
+  "best_auc": 0.7464301455695301,
+  "history": [
+    {
+      "epoch": 1,
+      "loss": 0.7532,
+      "lr": 0.0002,
+      "auc_image": 0.7574,
+      "auc_study": 0.7464,
+      "auc_view": 0.7171,
+      "select_score": 0.7171,
+      "f1_study@0.5": 0.371,
+      "sec": 745.3
+    }
+  ],
+  "best_score": 0.7170925719486374,
+  "select_by": "view",
+  "best_epoch": 1,
+  "per_class_auc_study": [
+    0.6428642714570858,
+    0.6120372197014533,
+    0.7643590566340446,
+    0.6724269353759204,
+    0.8574275362318841,
+    0.7208567357555876,
+    0.7523106007561966,
+    0.6947801202637107,
+    0.8885803261846668,
+    0.8586586533347516
+  ]
+}

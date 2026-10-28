@@ -73,8 +73,8 @@ def load_models(spec, device=None, amp: bool = True):
     B0(0.7921) 与 ConvNeXt-Tiny(0.7940) 五五平均 → 0.8014（+0.0074），
     且因为共用一次解码，端到端只从 37ms 涨到约 43ms。
 
-    返回 (models, sizes, metas, device)。所有模型必须同输入尺寸，否则报错——
-    尺寸不同意味着要解码两次，延迟会翻倍，也违背"同一通路"的一致性要求。
+    返回 (models, sizes, metas, device)。sizes 是每个模型各自的输入边长；
+    全同时行为与单模型一致，不同时按最大尺寸解码一次再逐模型缩放。
     """
     p = Path(spec)
     if "," in str(spec):
@@ -113,10 +113,11 @@ def load_models(spec, device=None, amp: bool = True):
         sizes.append(ma["img_size"])
         metas.append(meta)
     if len(set(sizes)) != 1:
-        raise ValueError(f"融合模型输入尺寸不一致 {sizes}，会导致解码次数翻倍")
-    print(f"[融合] 加载 {len(models)} 个模型，输入 {sizes[0]}px："
+        print(f"[融合] 警告：模型输入尺寸不一致 {sizes} —— 按最大尺寸解码一次，"
+              f"其余模型在图内缩放到各自尺寸（不会重复解码）")
+    print(f"[融合] 加载 {len(models)} 个模型，输入 {sizes}px："
           f"{[c.parent.name for c in ckpts]}")
-    return models, sizes[0], metas, device
+    return models, sizes, metas, device
 
 
 @torch.inference_mode()
@@ -156,17 +157,27 @@ def predict_file_ens(models, device, path, size: int, amp: bool = True):
     B0+ConvNeXt 双模型会从 43ms 涨到 80ms 以上，直接顶到 100ms 红线。
     """
     from xray_io import read_image_sized
+    import cv2
 
-    img = read_image_sized(Path(path), target=size)
+    # size 可以是 int（全部同尺寸）或与 models 等长的序列（混合分辨率融合）。
+    # 混合时只解码一次（按最大尺寸），小尺寸模型从同一数组 INTER_AREA 缩下去，
+    # 避免解码两次——解码才是 100ms 红线里的主要成本（约 25ms/次）。
+    sizes = list(size) if isinstance(size, (list, tuple)) else [size] * len(models)
+    if len(sizes) != len(models):
+        raise ValueError(f"size 个数 {len(sizes)} 与模型数 {len(models)} 不匹配")
+    smax = max(sizes)
+    img = read_image_sized(Path(path), target=smax)
     if img is None:
         raise RuntimeError(f"读不到 {path}（中文路径必须走 xray_io）")
-    x = get_val_fast(size)(img).unsqueeze(0).to(device, non_blocking=True)
     use_amp = amp and device.type == "cuda"
     acc = None
     with torch.amp.autocast("cuda", enabled=use_amp):
-        for m in models:
-            s = torch.sigmoid(m(x).float())
-            acc = s if acc is None else acc + s
+        for m, s in zip(models, sizes):
+            im2 = img if s == smax else cv2.resize(
+                img, (s, s), interpolation=cv2.INTER_AREA)
+            x = get_val_fast(s)(im2).unsqueeze(0).to(device, non_blocking=True)
+            p = torch.sigmoid(m(x).float())
+            acc = p if acc is None else acc + p
     return (acc / len(models))[0].cpu().numpy()
 
 
@@ -200,7 +211,8 @@ def run_inference(ckpt, data_root, out="submission.csv", split="test",
     limit : 只跑前 N 张（冒烟测试用），None = 全量
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    models, size, metas, device = load_models(ckpt, device, amp=amp)
+    models, sizes, metas, device = load_models(ckpt, device, amp=amp)
+    size = max(sizes)
     use_amp = amp and device.type == "cuda"
 
     # 只借用 dataset 的索引能力（路径 / study_id / 标签），**像素一律读原图**，
@@ -219,7 +231,7 @@ def run_inference(ckpt, data_root, out="submission.csv", split="test",
     sids = []
     t0 = time.perf_counter()
     for i, (path, sid, y) in enumerate(items):
-        probs[i] = predict_file_ens(models, device, path, size, amp=use_amp)
+        probs[i] = predict_file_ens(models, device, path, sizes, amp=use_amp)
         ys[i] = y
         sids.append(sid)
         if (i + 1) % 200 == 0 or i + 1 == n:
