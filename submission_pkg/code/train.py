@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -49,6 +50,56 @@ def evaluate(model, loader, device):
     return (torch.cat(ys).numpy(), torch.cat(ps).numpy(), sids)
 
 
+def parse_view_weight(s):
+    """'AP=1.5,LL=1.2' → {'AP': 1.5, 'LL': 1.2}"""
+    if not s:
+        return None
+    out = {}
+    for kv in s.split(","):
+        k, _, v = kv.partition("=")
+        if k.strip():
+            out[k.strip().upper()] = float(v)
+    return out or None
+
+
+def load_view_of_study(data_root, split):
+    """Study_id → 主导体位（一个 Study 多图时取首张图的值，与 diag_view 一致）"""
+    df = pd.read_csv(f"{data_root}/{split}.csv", encoding="utf-8-sig", dtype=str)
+    return df.groupby("Study_id").ViewPosition.agg(
+        lambda x: x.fillna("NA").iloc[0]).to_dict()
+
+
+def view_dist(data_root, split="test"):
+    """test 集的体位构成（按 Study 主导体位统计，作为分层加权的目标分布）"""
+    vp = load_view_of_study(data_root, split)
+    v = pd.Series(list(vp.values())).value_counts(normalize=True)
+    return v.to_dict()
+
+
+def stratified_macro_auc(y, p, sids, vp, target_dist, min_n=20):
+    """按体位分层算 macro-AUC，再按目标分布加权。
+
+    为什么要这个选优口径（2026-10-28 实测）：
+        valid 的体位构成与 test 不同 —— AP 55.3% vs 63.8%，PA 19.4% vs 12.9%。
+        而模型在 AP 上明显更差（融合模型 AP 0.7411、PA 0.8653、LATERAL 0.8906）。
+        用 valid 原始 AUC 选 best，等于把 PA/LATERAL 的表现也算进去，选出的是
+        "在测试集里占比下降的体位"上更好的 epoch。改成本口径后，选出的 best
+        在 AP 上更优，与线上构成一致。
+    """
+    vp_arr = np.array([vp.get(s, "NA") for s in sids])
+    num = den = 0.0
+    for v, w in target_dist.items():
+        k = vp_arr == v
+        if k.sum() < min_n:
+            continue
+        a, _ = macro_auc(y[k], p[k])
+        if np.isnan(a):
+            continue
+        num += a * w
+        den += w
+    return num / den if den > 0 else float("nan")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", default="data/mock")
@@ -74,6 +125,13 @@ def main():
                     help="强增强：裁 75~100%%、旋转 ±8°、随机擦除 15%%、"
                          "对比度/亮度 ±20%%（v1 过拟合后启用）")
     ap.add_argument("--workers", type=int, default=0)
+    ap.add_argument("--view-weight", default=None,
+                    help="按体位过采样，如 \"AP=1.5\"（可逗号多组）。实测 valid 上 "
+                         "AP 体位 AUC 0.7411 vs PA 0.8653，而 test 主导体位里 AP 占 "
+                         "63.8%%（train 仅 40%%）—— 短板正落在被放大的一侧")
+    ap.add_argument("--select-by", choices=["auc", "view"], default="auc",
+                    help="选 best.pt 的标准：auc=valid 原始 Study-AUC（默认）；"
+                         "view=按 test 体位分布分层的加权 AUC（更贴近线上构成）")
     ap.add_argument("--cache", default=None,
                     help="预缩放缓存根（tools/make_cache.py 生成）")
     ap.add_argument("--pack", default=None,
@@ -94,9 +152,17 @@ def main():
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
         workers=args.workers, cache=args.cache, pack=args.pack,
-        strong=args.strong_aug)
+        strong=args.strong_aug,
+        view_weight=parse_view_weight(args.view_weight))
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
           f"验证 {len(va_ds)} 图 / {va_ds.n_study} Study")
+
+    vp_valid, tgt_view = None, None
+    if args.select_by == "view":
+        vp_valid = load_view_of_study(args.data_root, "valid")
+        tgt_view = view_dist(args.data_root, "test")
+        print("[选优] 按 test 体位构成加权："
+              + "  ".join(f"{k}:{v*100:.1f}%" for k, v in tgt_view.items()))
 
     model = replace_head(build_model(args.model, args.pretrained), args.model,
                          dropout=args.dropout).to(device)
@@ -146,20 +212,31 @@ def main():
             loss_sum += loss.item()
         y_img, p_img, sid_img = evaluate(model, va_loader, device)
         y_stu, p_stu = aggregate_study(y_img, p_img, sid_img)
+        sid_stu = list(dict.fromkeys(sid_img))
         auc_img, aucs = macro_auc(y_img, p_img)
         auc_stu, aucs_stu = macro_auc(y_stu, p_stu)
         f1_stu = macro_f1(y_stu, p_stu)
+        # 按 test 体位构成加权的 AUC：与线上口径对齐的选优指标
+        auc_view = (stratified_macro_auc(y_stu, p_stu, sid_stu, vp_valid, tgt_view)
+                    if vp_valid else float("nan"))
+        score = auc_view if (args.select_by == "view" and vp_valid) else auc_stu
         row = {"epoch": ep + 1, "loss": round(loss_sum / steps_per_epoch, 4),
                "lr": sched.get_last_lr()[0], "auc_image": round(auc_img, 4),
-               "auc_study": round(auc_stu, 4), "f1_study@0.5": round(f1_stu, 4),
+               "auc_study": round(auc_stu, 4),
+               "auc_view": round(auc_view, 4) if vp_valid else None,
+               "select_score": round(score, 4),
+               "f1_study@0.5": round(f1_stu, 4),
                "sec": round(time.time() - t0, 1)}
         meta["history"].append(row)
         print(f"[ep{ep+1}/{args.epochs}] loss={row['loss']} "
-              f"AUC图={auc_img:.4f} AUCStudy={auc_stu:.4f} F1={f1_stu:.4f} "
-              f"({row['sec']}s)")
-        if auc_stu >= best:  # >=：至少落一个 last 可用的权重
-            best = auc_stu
-            meta["best_auc"] = best
+              f"AUC图={auc_img:.4f} AUCStudy={auc_stu:.4f}"
+              + (f" AUCview加权={auc_view:.4f}" if vp_valid else "")
+              + f" F1={f1_stu:.4f} ({row['sec']}s)")
+        if score >= best:  # >=：至少落一个 last 可用的权重
+            best = score
+            meta["best_auc"] = auc_stu
+            meta["best_score"] = best
+            meta["select_by"] = args.select_by
             meta["best_epoch"] = ep + 1
             meta["per_class_auc_study"] = aucs_stu
             torch.save(model.state_dict(), out_dir / "best.pt")

@@ -77,7 +77,16 @@ def load_models(spec, device=None, amp: bool = True):
     尺寸不同意味着要解码两次，延迟会翻倍，也违背"同一通路"的一致性要求。
     """
     p = Path(spec)
-    if not p.exists():
+    if "," in str(spec):
+        # 逗号分隔必须**先**拆分：整串做 exists() 必然为 False，
+        # 否则会落进下面的目录回退，静默换成 runs/best 里的模型（2026-10-28 踩过）
+        ckpts = [Path(x.strip()) for x in str(spec).split(",") if x.strip()]
+        missing = [str(c) for c in ckpts if not c.is_file()]
+        if missing:
+            raise FileNotFoundError(f"这些权重不存在：{missing}")
+    else:
+        ckpts = None
+    if ckpts is None and not p.exists():
         # 官方复测时可能按打包结构运行（cost.py 与 model/ 同级），
         # 也可能是开发结构（runs/best/）。给一个明确的候选链，避免"文件找不到"
         # 导致复测直接失败；命中哪个都会打印出来，不会静默。
@@ -89,15 +98,13 @@ def load_models(spec, device=None, amp: bool = True):
         else:
             raise FileNotFoundError(
                 f"找不到权重路径 {spec}，也没有 model/ 或 runs/best/ 可用")
-    spec = p
-    if p.is_dir():
-        ckpts = sorted(p.glob("*/best.pt"))
-        if not ckpts:
-            raise FileNotFoundError(f"{p} 下没有 */best.pt（融合包需按模型分子目录）")
-    elif "," in str(spec):
-        ckpts = [Path(x.strip()) for x in str(spec).split(",") if x.strip()]
-    else:
-        ckpts = [p]
+    if ckpts is None:
+        if p.is_dir():
+            ckpts = sorted(p.glob("*/best.pt"))
+            if not ckpts:
+                raise FileNotFoundError(f"{p} 下没有 */best.pt（融合包需按模型分子目录）")
+        else:
+            ckpts = [p]
 
     models, sizes, metas = [], [], []
     for c in ckpts:

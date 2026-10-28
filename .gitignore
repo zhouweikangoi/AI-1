@@ -44,3 +44,6 @@ submission.csv
 
 # ===== TTA/融合实验缓存（可重跑生成）=====
 runs/.cache_tta/
+
+# ===== 提交信息临时文件 =====
+commitmsg.txt
