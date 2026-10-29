@@ -92,8 +92,21 @@ def main():
     first = df_sid.groupby("sid", sort=False).indices
     order = list(first.keys())
     idx = np.array([v[0] for v in first.values()])
-    vp_study = pd.DataFrame({"sid": sid, "vp": ref["vp"]}).groupby("sid", sort=False) \
-        .vp.agg(lambda x: x.value_counts().idxmax()).to_numpy()
+
+    # ⚠️ 2026-10-29 修正：npz 里的 ref["vp"] 是 diag_view.py 里
+    # `vp_of.setdefault(Study_id, ...)` 展开出来的**Study 首图体位**，
+    # 不是图级真实体位。对它再取众数仍是首图体位，等于没做众数。
+    # 实测后果（v2+v7）：首图口径 study_view=0.7893，真实众数=0.7741，
+    # 而线上实测 0.7650 —— 首图口径把落差虚高到 0.024，真实口径只剩 0.009。
+    # 因此这里改为直接从 csv 读图级真实体位，重建两套标签。
+    _vdf = pd.read_csv(Path(args.data_root) / "valid.csv",
+                       encoding="utf-8-sig", dtype=str)
+    assert np.array_equal(_vdf["Study_id"].values, sid), "valid.csv 行序与 npz 不一致"
+    vp_img_real = _vdf["ViewPosition"].fillna("NA").values          # 图级真实体位
+    vp_study = pd.DataFrame({"sid": sid, "vp": vp_img_real}) \
+        .groupby("sid", sort=False).vp.agg(lambda x: x.value_counts().idxmax()).to_numpy()
+    print(f"[体位] 图级真实值 off-by-Study 修正: npz首图 vs csv真实 不一致 "
+          f"{int((np.array(ref['vp']).astype(str) != vp_img_real).sum())} 处")
 
     rows = []
     for r in range(1, args.max_models + 1):
@@ -101,7 +114,7 @@ def main():
             p_img = np.mean([D[t]["p"] for t in combo], axis=0)
             y_img = ref["y"]
             a_img, _ = macro_auc(y_img, p_img)
-            a_iv = stratified(y_img, p_img, ref["vp"], tgt_image)
+            a_iv = stratified(y_img, p_img, vp_img_real, tgt_image)
             y_stu, p_stu = aggregate_study(y_img, p_img, sid)
             a_stu, per = macro_auc(y_stu, p_stu)
             a_sv = stratified(y_stu, p_stu, vp_study, tgt_study)
