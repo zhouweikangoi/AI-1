@@ -23,11 +23,12 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from data import NUM_CLASSES, build_loaders
+from data import NUM_CLASSES, VIEW_POSITIONS, build_loaders
 from metrics import aggregate_study, macro_auc, macro_f1
-from model import HEADS, build_model, replace_head
+from model import HEADS, add_view_cond, build_model, replace_head
 
 
 class StudyBatchSampler:
@@ -201,16 +202,23 @@ def seed_all(s=42):
 
 
 @torch.inference_mode()
-def evaluate(model, loader, device):
+def evaluate(model, loader, device, with_view: bool = False):
     model.eval()
-    ys, ps, sids = [], [], []
-    for x, y, sid in loader:
+    ys, ps, sids, vps = [], [], [], []
+    for batch in loader:
+        x, y, sid = batch[0], batch[1], batch[2]
+        x = x.to(device, non_blocking=True)
+        vp = batch[3].to(device, non_blocking=True) if with_view else None
         with torch.amp.autocast("cuda"):
-            p = model(x.to(device, non_blocking=True))
+            p = model(x, vp) if with_view else model(x)
         ps.append(torch.sigmoid(p.float()).cpu())
         ys.append(y)
         sids += list(sid)
-    return (torch.cat(ys).numpy(), torch.cat(ps).numpy(), sids)
+        if with_view:
+            vps += vp.cpu().tolist()
+    if with_view:
+        return torch.cat(ys).numpy(), torch.cat(ps).numpy(), sids, vps
+    return torch.cat(ys).numpy(), torch.cat(ps).numpy(), sids
 
 
 def parse_view_weight(s):
@@ -226,10 +234,18 @@ def parse_view_weight(s):
 
 
 def load_view_of_study(data_root, split):
-    """Study_id → 主导体位（一个 Study 多图时取首张图的值，与 diag_view 一致）"""
+    """Study_id → 主导体位（统一用 data.dominant_view：众数，并列按前位优先）
+
+    ⚠️ 2026-10-29 修正：原实现是 `x.iloc[0]`（首图体位）。首图体位把一个
+    PA+LATERAL 的 Study 整体算成 PA，valid 上 Study 级体位因此与真实构成有偏差，
+    进而让"按 test 体位分布加权"的选优口径失真（详见 14-数据审计与体位漂移诊断.md）。
+    现在与 eval_pool.py / tools/eval_viewcond.py 共用同一口径。
+    """
+    from data import dominant_view
+
     df = pd.read_csv(f"{data_root}/{split}.csv", encoding="utf-8-sig", dtype=str)
-    return df.groupby("Study_id").ViewPosition.agg(
-        lambda x: x.fillna("NA").iloc[0]).to_dict()
+    return {sid: dominant_view(list(g.fillna("NA")))
+            for sid, g in df.groupby("Study_id", sort=False).ViewPosition}
 
 
 def view_dist(data_root, split="test"):
@@ -261,6 +277,25 @@ def stratified_macro_auc(y, p, sids, vp, target_dist, min_n=20):
         num += a * w
         den += w
     return num / den if den > 0 else float("nan")
+
+
+def study_view_of(sid_img, vp_img):
+    """图级体位 → Study 级主导体位（统一口径，见 data.dominant_view）"""
+    from data import study_views
+    return study_views(sid_img, vp_img)
+
+
+def per_view_auc(y_stu, p_stu, sid_stu, vp_study, min_n=20):
+    """Study 级 Macro-AUC 按体位拆解 —— AP 组是当前唯一真短板，必须每轮可见"""
+    out = {}
+    for v in VIEW_POSITIONS[1:]:
+        k = np.array([vp_study.get(s, "NA") == v for s in sid_stu])
+        if k.sum() < min_n:
+            continue
+        a, _ = macro_auc(y_stu[k], p_stu[k])
+        if not np.isnan(a):
+            out[v] = round(float(a), 4)
+    return out
 
 
 def main():
@@ -300,6 +335,13 @@ def main():
                     help="打包目录（tools/pack_npy.py 生成）——比 --cache 快一个数量级，优先用")
     ap.add_argument("--tag", default=None, help="输出目录名；缺省按配置自动生成")
     ap.add_argument("--out-root", default="runs")
+    ap.add_argument("--seed", type=int, default=42,
+                    help="随机种子（权重初始化之后的增强/打乱/shuffle）。"
+                         "同配置不同种子的模型误差独立，是比'换配置'更可靠的集成来源")
+    ap.add_argument("--fold", default=None,
+                    help="交叉验证折文件（.npz，含 train_rows/valid_rows 两个行索引数组）。"
+                         "给出后训练/验证都从 train.npy 取子集，官方 valid 集不参与。"
+                         "由 tools/make_folds.py 生成；两台机器必须用同一份折文件")
     ap.add_argument("--study-mil", action="store_true",
                     help="Study 级训练：同 Study 所有图同 batch，sigmoid 后按 Study 平均再算 BCE。"
                          "对齐官方评分单位，避免把 Study 标签复制到每张图上造成的标签噪声")
@@ -320,9 +362,26 @@ def main():
                          "ImageNet-12k/22k 预训练——torchvision 只发布 1k 版本，"
                          "timm 的更强权重可由 tools/convert_timm_init.py 转换得到。"
                          "分类头形状不符会被跳过，其余逐项载入")
+    ap.add_argument("--view-cond", action="store_true",
+                    help="体位条件化：把 ViewPosition 编码成 embedding 做 FiLM 调制 "
+                         "（h*(1+γ)+β，γ/β 零初始化 → 起点与不加体位逐位相同）。"
+                         "动机：AP 组 Study-AUC 0.745 vs PA 0.873，而 test 里 AP 占 62.6%%，"
+                         "12 个模型在 AP 组全撞 0.719–0.745 的窄带")
+    ap.add_argument("--view-emb", type=int, default=64, help="体位 embedding 维度")
+    ap.add_argument("--aux-view", type=float, default=0.0,
+                    help="体位辅助分类损失权重（0=关闭）。用主特征额外预测体位，"
+                         "逼迫骨干编码投照几何信息；该头推理时丢弃，不需要外部体位输入")
+    ap.add_argument("--mixup", type=float, default=0.0,
+                    help="Mixup 的 Beta(α,α) 参数，0=关闭。《补充说明》第4条明确允许 "
+                         "Mixup/CutMix。多标签必须用 max 合并标签——线性插值会造出"
+                         "\"半个病\"这种不存在的标签，等价于给所有类注入虚假负例")
     args = ap.parse_args()
+    if args.mixup > 0 and args.study_mil:
+        raise SystemExit("--mixup 与 --study-mil 互斥：混合后 batch 内的 Study 归属已不存在")
+    if args.mixup > 0 and args.view_cond:
+        raise SystemExit("--mixup 与 --view-cond 互斥：混合图的体位无定义")
 
-    seed_all()
+    seed_all(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     # MIL 下每个 batch 的图片数不同（16 个 Study 可能 16 张也可能 40 张），
     # benchmark=True 会为每个新 shape 重新搜 kernel —— 实测把一轮从 220s 拖到 745s。
@@ -336,11 +395,27 @@ def main():
     out_dir = Path(args.out_root) / tag
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # 交叉验证：给了 --fold 就改用 train.npy 的行子集，valid 不再是官方 valid 集。
+    # 动机（2026-10-29）：valid 只有 434 个有效观测（患者内 ICC=0.154 折算），
+    # 配对分辨力 0.0052；train 有 15351 个，5-fold OOF 能把分辨力压到 ~0.001。
+    row_subsets, splits = None, ("train", "valid")
+    if args.fold:
+        _z = np.load(args.fold)
+        row_subsets = (_z["train_rows"], _z["valid_rows"])
+        splits = ("train", "train")
+        print(f"[CV] fold={Path(args.fold).stem}  "
+              f"训练 {len(row_subsets[0])} 图 / 验证 {len(row_subsets[1])} 图")
+        if not args.pack:
+            raise SystemExit("--fold 必须配合 --pack（子集索引基于打包数组）")
+
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
         workers=args.workers, cache=args.cache, pack=args.pack,
         strong=args.strong_aug,
-        view_weight=parse_view_weight(args.view_weight))
+        view_weight=parse_view_weight(args.view_weight),
+        # 只要模型要用体位（条件化）或要预测体位（辅助损失），管线就得带上体位
+        with_view=bool(args.view_cond or args.aux_view > 0),
+        row_subsets=row_subsets, splits=splits)
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
           f"验证 {len(va_ds)} 图 / {va_ds.n_study} Study")
 
@@ -366,7 +441,20 @@ def main():
 
     use_tv_pretrained = args.pretrained and not args.init
     model = replace_head(build_model(args.model, use_tv_pretrained), args.model,
-                         dropout=args.dropout).to(device)
+                         dropout=args.dropout)
+    WITH_VIEW = bool(args.view_cond or args.aux_view > 0)
+    if WITH_VIEW:
+        model = add_view_cond(model, n_view=len(VIEW_POSITIONS),
+                              emb=args.view_emb, aux_view=args.aux_view > 0)
+        if args.view_cond:
+            print(f"[体位条件化] FiLM：view_emb {args.view_emb}d → γ/β 各 "
+                  f"{model.classifier[0].normalized_shape[0]}d，零初始化（起点 ≡ 无条件）")
+        if args.aux_view > 0:
+            print(f"[体位辅助] 用主特征预测体位，CE 权重 {args.aux_view}"
+                  f"（该头推理时丢弃 → 部署时不需要外部体位输入）")
+        if not args.view_cond:
+            print("[体位条件化] 关闭 FiLM，只训练辅助体位头（部署安全的变体）")
+    model = model.to(device)
 
     if args.init:
         # 只载入形状完全匹配的项：分类头是 1000 类 vs 我们的 10 类，必然被跳过。
@@ -426,29 +514,56 @@ def main():
     best = 0.0
     def score_now():
         """跑一遍 valid，返回与选优/台账相关的全套指标。"""
-        y_img, p_img, sid_img = evaluate(model, va_loader, device)
+        if WITH_VIEW:
+            y_img, p_img, sid_img, vp_img = evaluate(model, va_loader, device,
+                                                     with_view=True)
+            vp_stu = study_view_of(sid_img, vp_img)
+        else:
+            y_img, p_img, sid_img = evaluate(model, va_loader, device)
+            vp_stu = vp_valid or {}
         y_stu, p_stu = aggregate_study(y_img, p_img, sid_img)
         sid_stu = list(dict.fromkeys(sid_img))
         auc_img, _ = macro_auc(y_img, p_img)
         auc_stu, aucs_stu = macro_auc(y_stu, p_stu)
         f1_stu = macro_f1(y_stu, p_stu)
-        auc_view = (stratified_macro_auc(y_stu, p_stu, sid_stu, vp_valid, tgt_view)
-                    if vp_valid else float("nan"))
-        sc = auc_view if (args.select_by == "view" and vp_valid) else auc_stu
+        auc_view = (stratified_macro_auc(y_stu, p_stu, sid_stu, vp_stu, tgt_view)
+                    if tgt_view else float("nan"))
+        sc = auc_view if (args.select_by == "view" and tgt_view) else auc_stu
         return dict(img=auc_img, study=auc_stu, view=auc_view, f1=f1_stu,
-                    score=sc, per=aucs_stu)
+                    score=sc, per=aucs_stu,
+                    per_view=per_view_auc(y_stu, p_stu, sid_stu, vp_stu))
 
     for ep in range(args.epochs):
         model.train()
         t0, loss_sum = time.time(), 0.0
-        for it, (x, y, sids) in enumerate(tr_loader):
-            x = x.to(device, non_blocking=True)
-            y = y.to(device, non_blocking=True)
+        for it, batch in enumerate(tr_loader):
+            x = batch[0].to(device, non_blocking=True)
+            y = batch[1].to(device, non_blocking=True)
+            sids = batch[2]
+            vp = batch[3].to(device, non_blocking=True) if WITH_VIEW else None
+            if args.mixup > 0:
+                # 多标签 Mixup：标签用**并集(max)**，不用线性插值。
+                # 若用 lam*y1+(1-lam)*y2，一个只有气胸的图和一张正常的图混合后，
+                # 气胸标签会变成 0.6 —— 相当于告诉模型"这个图只有 0.6 个气胸"，
+                # 而 BCE 会把它当 0.4 的负例压，等于给所有类注入虚假负例。
+                # 用 max 则语义是"图里出现了任一来源的征象"，与"报告中正面提及"一致。
+                lam = float(np.random.beta(args.mixup, args.mixup))
+                lam = max(lam, 1.0 - lam)          # 始终以原样本为主，避免过度破坏解剖
+                perm = torch.randperm(x.size(0), device=x.device)
+                x = lam * x + (1.0 - lam) * x[perm]
+                y = torch.maximum(y, y[perm])
             opt.zero_grad(set_to_none=True)
             with torch.amp.autocast("cuda"):
-                logits = model(x)
+                if WITH_VIEW:
+                    # 条件化时传真实体位；只开辅助头时传 None（FiLM 保持恒等）
+                    logits, aux = model(x, vp if args.view_cond else None,
+                                        return_aux=True)
+                else:
+                    logits, aux = model(x), None
                 loss = (study_mil_loss(logits, y, sids, pw_t) if args.study_mil
                         else crit(logits, y))
+                if aux is not None and args.aux_view > 0:
+                    loss = loss + args.aux_view * F.cross_entropy(aux, vp)
             scaler.scale(loss).backward()
             scaler.step(opt)
             scaler.update()
@@ -471,18 +586,23 @@ def main():
                 m, src = m_ema, "ema"
         auc_img, auc_stu = m["img"], m["study"]
         auc_view, f1_stu, score, aucs_stu = m["view"], m["f1"], m["score"], m["per"]
+        pv = m.get("per_view") or {}
         row = {"epoch": ep + 1, "loss": round(loss_sum / steps_per_epoch, 4),
                "lr": sched.get_last_lr()[0], "auc_image": round(auc_img, 4),
                "auc_study": round(auc_stu, 4),
-               "auc_view": round(auc_view, 4) if vp_valid else None,
+               "auc_view": round(auc_view, 4) if tgt_view else None,
+               "auc_AP": pv.get("AP"), "auc_PA": pv.get("PA"),
+               "auc_LAT": pv.get("LATERAL"), "auc_LL": pv.get("LL"),
                "select_score": round(score, 4), "weights": src,
                "f1_study@0.5": round(f1_stu, 4),
                "sec": round(time.time() - t0, 1)}
         meta["history"].append(row)
+        pv_txt = ("  AP=" + f"{pv['AP']:.4f}" if "AP" in pv else "")
         print(f"[ep{ep+1}/{args.epochs}] loss={row['loss']} "
               f"AUC图={auc_img:.4f} AUCStudy={auc_stu:.4f}"
-              + (f" AUCview加权={auc_view:.4f}" if vp_valid else "")
+              + (f" AUCview加权={auc_view:.4f}" if tgt_view else "")
               + f" F1={f1_stu:.4f}"
+              + (f" ｜{pv_txt} PA={pv.get('PA', float('nan')):.4f}" if pv else "")
               + (f" [{src}]" if ema is not None else "")
               + f" ({row['sec']}s)")
         if score >= best:  # >=：至少落一个 last 可用的权重

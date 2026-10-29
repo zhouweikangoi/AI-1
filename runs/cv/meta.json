@@ -1,0 +1,111 @@
+{
+  "seed": 2026,
+  "k": 5,
+  "pack": "data\\pack320",
+  "rows_total": 30344,
+  "studies_total": 18513,
+  "patients_total": 11055,
+  "rule": "LPT 贪心，按患者分组，权重=该患者 Study 数",
+  "folds": [
+    {
+      "fold": 0,
+      "rows": 6065,
+      "studies": 3703,
+      "patients": 2211,
+      "pos_per_class": [
+        145,
+        151,
+        190,
+        307,
+        481,
+        797,
+        803,
+        925,
+        922,
+        1292
+      ],
+      "valid_sha8": "9be06dfb",
+      "train_sha8": "30c68338"
+    },
+    {
+      "fold": 1,
+      "rows": 6109,
+      "studies": 3703,
+      "patients": 2211,
+      "pos_per_class": [
+        113,
+        163,
+        184,
+        290,
+        469,
+        803,
+        796,
+        905,
+        916,
+        1357
+      ],
+      "valid_sha8": "6ae63ea2",
+      "train_sha8": "849ddf96"
+    },
+    {
+      "fold": 2,
+      "rows": 6044,
+      "studies": 3703,
+      "patients": 2211,
+      "pos_per_class": [
+        119,
+        192,
+        184,
+        301,
+        517,
+        775,
+        814,
+        933,
+        934,
+        1324
+      ],
+      "valid_sha8": "7961d022",
+      "train_sha8": "554e2b1b"
+    },
+    {
+      "fold": 3,
+      "rows": 6097,
+      "studies": 3702,
+      "patients": 2211,
+      "pos_per_class": [
+        117,
+        188,
+        192,
+        274,
+        461,
+        768,
+        744,
+        878,
+        897,
+        1379
+      ],
+      "valid_sha8": "3386beb8",
+      "train_sha8": "5f6df5d5"
+    },
+    {
+      "fold": 4,
+      "rows": 6029,
+      "studies": 3702,
+      "patients": 2211,
+      "pos_per_class": [
+        128,
+        206,
+        192,
+        264,
+        476,
+        742,
+        811,
+        867,
+        985,
+        1331
+      ],
+      "valid_sha8": "849c1e57",
+      "train_sha8": "ac4eb131"
+    }
+  ]
+}

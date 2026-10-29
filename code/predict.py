@@ -24,7 +24,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from data import CLASS_IDS, NUM_CLASSES, VAL_TF, ValFast, XrayDataset
+from data import (CLASS_IDS, NUM_CLASSES, VAL_TF, VIEW_POSITIONS, ValFast,
+                  XrayDataset, view_index)
 from metrics import aggregate_study, macro_auc
 from model import build_model, replace_head
 
@@ -44,7 +45,15 @@ def load_model(ckpt: Path, device=None, amp: bool = True):
     meta = json.loads(ckpt.with_name("meta.json").read_text("utf-8"))
     ma = meta["args"]
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = replace_head(build_model(ma["model"], False), ma["model"]).to(device)
+    model = replace_head(build_model(ma["model"], False), ma["model"])
+    if ma.get("view_cond"):
+        # 体位条件化模型：结构与训练侧同源（model.add_view_cond），参数名不变，
+        # 所以 ckpt 仍能直接 load_state_dict（含 view_emb/view_film 两项）
+        from model import add_view_cond
+        model = add_view_cond(model, n_view=len(VIEW_POSITIONS),
+                              emb=int(ma.get("view_emb", 64)),
+                              aux_view=bool(ma.get("aux_view", False)))
+    model = model.to(device)
     model.load_state_dict(
         torch.load(ckpt, map_location=device, weights_only=True))
     model.eval()  # 规则第6条：含 BN 模型必须 eval 模式、用训练集统计量
@@ -133,6 +142,10 @@ def predict_file(model, device, path, size: int, amp: bool = True):
     """
     from xray_io import read_image_sized
 
+    if getattr(model, "view_film", None) is not None:
+        raise ValueError("体位条件化模型必须用 predict_file_ens(..., vps=[idx]) 推理；"
+                         "这里没有体位入口，静默按无条件前向会得到与训练不一致的结果")
+
     # target 传最终输入边长（不是 2 倍）：read_image_sized 内部按 1/8 → 1/4 →
     # 全解码逐级回退，传 2 倍会触发大范围重复解码（320 时实测 99.7% 的图解两遍）
     img = read_image_sized(Path(path), target=size)
@@ -146,12 +159,16 @@ def predict_file(model, device, path, size: int, amp: bool = True):
 
 
 @torch.inference_mode()
-def predict_file_ens(models, device, path, size: int, amp: bool = True):
+def predict_file_ens(models, device, path, size: int, amp: bool = True, vps=None):
     """融合版单图推理：**解码一次**，多个模型各前向一次，概率取平均。
 
     这是 predict.py 与 cost.py 共用的唯一推理函数（规则第 7 条）。
     单模型时与 predict_file 逐位等价（sigmoid/1），因此不改变既有结论，
     只是把"一个模型"泛化成"一组模型"。
+
+    vps : 与 models 等长的体位索引序列（int），或 None。
+          体位条件化模型必须有值；普通模型忽略它。混搭时逐个判断，
+          不会因为融合里有一个条件化模型就把全部模型都强加体位参数。
 
     复杂度：解码只做一次是关键。若每个模型各自调 predict_file，解码会重复 N 次，
     B0+ConvNeXt 双模型会从 43ms 涨到 80ms 以上，直接顶到 100ms 红线。
@@ -165,6 +182,10 @@ def predict_file_ens(models, device, path, size: int, amp: bool = True):
     sizes = list(size) if isinstance(size, (list, tuple)) else [size] * len(models)
     if len(sizes) != len(models):
         raise ValueError(f"size 个数 {len(sizes)} 与模型数 {len(models)} 不匹配")
+    if vps is None:
+        vps = [None] * len(models)
+    elif len(vps) != len(models):
+        raise ValueError(f"vps 个数 {len(vps)} 与模型数 {len(models)} 不匹配")
     smax = max(sizes)
     img = read_image_sized(Path(path), target=smax)
     if img is None:
@@ -172,11 +193,19 @@ def predict_file_ens(models, device, path, size: int, amp: bool = True):
     use_amp = amp and device.type == "cuda"
     acc = None
     with torch.amp.autocast("cuda", enabled=use_amp):
-        for m, s in zip(models, sizes):
+        for m, s, v in zip(models, sizes, vps):
             im2 = img if s == smax else cv2.resize(
                 img, (s, s), interpolation=cv2.INTER_AREA)
             x = get_val_fast(s)(im2).unsqueeze(0).to(device, non_blocking=True)
-            p = torch.sigmoid(m(x).float())
+            if getattr(m, "view_film", None) is not None:
+                if v is None:
+                    raise ValueError(
+                        f"{type(m).__name__} 需要体位，但调用方没给 vp——"
+                        "条件化模型的提交通路与 cost.py 复测通路必须用同一个 vp 来源，"
+                        "否则按补充说明第九条会被判为结果不一致")
+                p = torch.sigmoid(m(x, torch.tensor([int(v)], device=device)).float())
+            else:
+                p = torch.sigmoid(m(x).float())
             acc = p if acc is None else acc + p
     return (acc / len(models))[0].cpu().numpy()
 
@@ -222,6 +251,13 @@ def run_inference(ckpt, data_root, out="submission.csv", split="test",
     if limit:
         items = items[:limit]
     n = len(items)
+    # 体位条件化模型需要逐图体位（来自 {split}.csv，图级而非 Study 级——
+    # 同一 Study 里 PA+LATERAL 很常见，用 Study 首图体位会错配三分之一）
+    need_vp = any(getattr(m, "view_film", None) is not None for m in models)
+    if need_vp:
+        cnt = {VIEW_POSITIONS[k]: int(np.sum(np.array(ds.vps[:n]) == k))
+               for k in range(len(VIEW_POSITIONS))}
+        print(f"[推理] 体位条件化生效，本批体位分布：{cnt}")
     print(f"[推理] {split}: {n} 张图 / {len({s for _, s, _ in items})} 个 Study "
           f"｜ 唯一通路（predict_file，batch=1，原图） ｜ precision="
           f"{'fp16' if use_amp else 'fp32'}")
@@ -231,7 +267,8 @@ def run_inference(ckpt, data_root, out="submission.csv", split="test",
     sids = []
     t0 = time.perf_counter()
     for i, (path, sid, y) in enumerate(items):
-        probs[i] = predict_file_ens(models, device, path, sizes, amp=use_amp)
+        vps = [ds.vps[i]] * len(models) if need_vp else None
+        probs[i] = predict_file_ens(models, device, path, sizes, amp=use_amp, vps=vps)
         ys[i] = y
         sids.append(sid)
         if (i + 1) % 200 == 0 or i + 1 == n:

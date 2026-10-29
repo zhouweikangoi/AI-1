@@ -37,13 +37,17 @@ CACHE = ROOT / "runs" / ".cache_valid_pred"
 
 
 def view_dist(data_root, split="test", level="study"):
-    """目标体位构成。level=study 用 Study 内众数（比首张图稳），level=image 用图级。"""
+    """目标体位构成。level=study 用 Study 主导体位（data.dominant_view，全项目统一口径），
+    level=image 用图级。"""
+    from data import dominant_view
+
     df = pd.read_csv(Path(data_root) / f"{split}.csv", encoding="utf-8-sig", dtype=str)
     df["ViewPosition"] = df.ViewPosition.fillna("NA")
     if level == "image":
         s = df.ViewPosition
     else:
-        s = df.groupby("Study_id").ViewPosition.agg(lambda x: x.value_counts().idxmax())
+        s = pd.Series({sid: dominant_view(list(g))
+                       for sid, g in df.groupby("Study_id", sort=False).ViewPosition})
     return s.value_counts(normalize=True).to_dict()
 
 
@@ -103,8 +107,15 @@ def main():
                        encoding="utf-8-sig", dtype=str)
     assert np.array_equal(_vdf["Study_id"].values, sid), "valid.csv 行序与 npz 不一致"
     vp_img_real = _vdf["ViewPosition"].fillna("NA").values          # 图级真实体位
-    vp_study = pd.DataFrame({"sid": sid, "vp": vp_img_real}) \
-        .groupby("sid", sort=False).vp.agg(lambda x: x.value_counts().idxmax()).to_numpy()
+    # Study 级：统一走 data.dominant_view（众数 + 前位优先），与 train.py /
+    # tools/eval_viewcond.py 同口径。dict 按首次出现顺序插入，
+    # 与 metrics.aggregate_study 的 groupby(sort=False) 顺序严格一致
+    from data import dominant_view
+
+    _g = {}
+    for _s, _v in zip(sid, vp_img_real):
+        _g.setdefault(_s, []).append(_v)
+    vp_study = np.array([dominant_view(_g[s]) for s in _g])
     print(f"[体位] 图级真实值 off-by-Study 修正: npz首图 vs csv真实 不一致 "
           f"{int((np.array(ref['vp']).astype(str) != vp_img_real).sum())} 处")
 
