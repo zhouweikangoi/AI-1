@@ -52,6 +52,9 @@ runs/.cache_tta/
 # ===== 提交信息临时文件 =====
 commitmsg.txt
 
+# ===== 工具运行期临时文件（含 API 返回、token 中转，绝不入库）=====
+runs/.tmp/
+
 # ===== 审计中间产物（体积大、可重跑生成）=====
 runs/audit/*.npy
 runs/audit/conflict_detail_*.csv
