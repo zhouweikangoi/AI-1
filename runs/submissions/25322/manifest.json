@@ -1,0 +1,104 @@
+{
+  "submission": {
+    "id": 25322,
+    "time_Asia_Shanghai": "2026-10-30 00:24:34",
+    "filename": "submission_best_local.csv",
+    "path": "submission_best_local.csv",
+    "sha256": "49a44de0754d4b1ec093799b3cd4d9796cffac75894ed4d69d1a473b7b19434e",
+    "bytes": 552926,
+    "rows": 14140,
+    "studies": 1414,
+    "status": "已正确评分",
+    "display_score": 76.22,
+    "macro_auc": 0.7622,
+    "score_source": "User-provided platform record; platform backend not independently fetched"
+  },
+  "ensemble": {
+    "members": [
+      {
+        "tag": "baseline_local_b0_224",
+        "checkpoint": "runs/baseline_local_b0_224/best.pt",
+        "metadata": "runs/baseline_local_b0_224/meta.json",
+        "model": "efficientnet_b0",
+        "size": 224,
+        "weight": 0.5,
+        "sha256": "9f34364c3e6376ed8784351b267fa860d80f88243c9d08faadac9bfc09eed71e",
+        "bytes": 16360677,
+        "release_asset": "submission25322_baseline_local_b0_224.pt"
+      },
+      {
+        "tag": "opt_b_cnxt_320",
+        "checkpoint": "runs/opt_b_cnxt_320/best.pt",
+        "metadata": "runs/opt_b_cnxt_320/meta.json",
+        "model": "convnext_tiny",
+        "size": 320,
+        "weight": 0.5,
+        "sha256": "b24fba02adf4171a4be1fb6696295f454263b199507968e9b9e6ee6e5732c88c",
+        "bytes": 111365855,
+        "release_asset": "submission25322_opt_b_cnxt_320.pt"
+      }
+    ],
+    "operation": "Per-image arithmetic mean of sigmoid probabilities, then arithmetic mean across all images in each Study",
+    "shared_decode": "read_image_sized(target=320); INTER_AREA resize to224 for B0; ValFast ImageNet normalization",
+    "precision": "CUDA FP16 autocast; logits cast to FP32 before sigmoid; probability accumulation FP32",
+    "batch_size": 1,
+    "tta": false,
+    "ema": false,
+    "gate": "blank",
+    "csv_probability_decimals": 6
+  },
+  "local_validation": {
+    "split": "official valid",
+    "images": 1422,
+    "studies": 859,
+    "patients": 228,
+    "macro_auc": 0.8100250622749824,
+    "metric": "Study macro-AUC on unrounded probabilities",
+    "inference": "Raw original JPEG + predict_file_ens; shared mixed-resolution decode; batch1 FP16; not pack and not CV",
+    "source": "pre_submission_valid_comparison.json -> production_fusion -> baseline+B",
+    "selected_before_submission": "pre_submission_decision.json created_utc=2026-10-29T15:33:08.664106+00:00",
+    "prediction_file": "runs/submissions/25322/official_valid_predictions.npz",
+    "prediction_sha256": "308ef7fef9ab8c4a4cdd65bf18f799ebbc728502f2c1fa3cfcedc996968c35e5"
+  },
+  "provenance": {
+    "original_generation_command_logged": false,
+    "retrospective_command": [
+      "python",
+      "code/predict.py",
+      "--ckpt",
+      "runs/baseline_local_b0_224/best.pt,runs/opt_b_cnxt_320/best.pt",
+      "--data-root",
+      "data/raw/cxr_first",
+      "--split",
+      "test",
+      "--out",
+      "submission_25322_replay.csv",
+      "--amp"
+    ],
+    "original_environment_full_test_replay": "Exact CSV SHA256 match, all2218 images /1414 Study",
+    "replayed_with": "D:/anaconda3/envs/pytorch/python.exe",
+    "purpose": "Fixed artifact identity verification only; no search or tuning against test data",
+    "current_repository_valid_replay": "runs/submissions/25322/replay/valid_replay.json",
+    "current_repository_test_replay": "runs/submissions/25322/replay/test_replay.json",
+    "replay_input_manifest": "runs/submissions/25322/replay/input_manifest.json",
+    "replay_input_manifest_sha256": "3b73037f8dd2b796ed3fa7cb8b7786af5c47931852500db6b555ee545d4a7b02",
+    "current_repository_baseline_commit": "d87480c",
+    "official_valid_probability_max_difference": 0.0
+  },
+  "analysis": {
+    "online_minus_local": -0.0478250622749824,
+    "delta_online_vs_team_best_0_7722": -0.010000000000000009,
+    "hypothesis_interpretation": "Retrospective: local-best ensemble expected to transfer better online; no numeric online improvement was registered before the submission",
+    "conclusion": "Not supported by this submission: online0.7622 is below previous0.7722 by0.0100. Does not identify a cause or invalidate a backbone.",
+    "use_for_gap": "One configuration-specific observed gap, not a universal correction and not an independent estimate of noise"
+  },
+  "release": {
+    "repository": "zhouweikangoi/AI-1",
+    "tag": "submission-25322-20261030",
+    "url": "https://github.com/zhouweikangoi/AI-1/releases/tag/submission-25322-20261030",
+    "upload_verified": true,
+    "receipt": "runs/submissions/25322/release_receipt.json"
+  },
+  "created_utc": "2026-10-30T06:49:35.091803+00:00",
+  "published_evidence_utc": "2026-10-30T06:53:37.642004+00:00"
+}

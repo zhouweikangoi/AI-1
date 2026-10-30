@@ -1,0 +1,25 @@
+{
+  "created_utc": "2026-10-30T06:50:50.194220+00:00",
+  "split": "test",
+  "manifest_sha256": "3b73037f8dd2b796ed3fa7cb8b7786af5c47931852500db6b555ee545d4a7b02",
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:12:50) [MSC v.1942 64 bit (AMD64)]",
+  "versions": {
+    "torch": "2.11.0+cu130",
+    "torchvision": "0.26.0+cu130",
+    "numpy": "2.4.4",
+    "pandas": "3.0.2",
+    "opencv-python": "4.13.0.92",
+    "scikit-learn": "1.8.0"
+  },
+  "source_sha256": {
+    "predict.py": "55294f0079f1fbed634f82d834df58bd3b48abb56736d372cad9229448ca6257",
+    "data.py": "fa0f0057a13d88dfe662e27990d6dfe3831beeae145515954939fefc6bffa7e7",
+    "model.py": "2d0f4d87bebfeb353fda6a132a405a13ddc55c1546c051f363a5605e9cf1b669",
+    "metrics.py": "762269962be2d6857b3f3d095128d27c2d393638505718feea96c780e1526436",
+    "xray_io.py": "eb954bb4fa00dfe6de5d5bb30b61d4e9995cd9a7a99d104cdaeb361e9b1c29dc"
+  },
+  "csv_sha256": "49a44de0754d4b1ec093799b3cd4d9796cffac75894ed4d69d1a473b7b19434e",
+  "expected_csv_sha256": "49a44de0754d4b1ec093799b3cd4d9796cffac75894ed4d69d1a473b7b19434e",
+  "exact_csv_match": true
+}

@@ -1,0 +1,17 @@
+{
+  "created_utc": "2026-10-29T16:51:28.555772+00:00",
+  "file": "submission_best_local.csv",
+  "sha256": "49a44de0754d4b1ec093799b3cd4d9796cffac75894ed4d69d1a473b7b19434e",
+  "bytes": 552926,
+  "rows": 14140,
+  "studies": 1414,
+  "checks": "Exact header, 10 unique classes per Study, complete Study coverage, correct Subject association, finite probability in [0,1]",
+  "prediction_distribution_analyzed": false,
+  "provenance": "User reports current best local ensemble. No linked generation manifest found; checkpoint identities for this CSV not independently verified.",
+  "reported_score": {
+    "id": 25322,
+    "time_Asia_Shanghai": "2026-10-30 00:24:34",
+    "display_score": 76.22,
+    "macro_auc": 0.7622
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "created_utc": "2026-10-30T06:49:54.436638+00:00",
+  "split": "valid",
+  "manifest_sha256": "3b73037f8dd2b796ed3fa7cb8b7786af5c47931852500db6b555ee545d4a7b02",
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:12:50) [MSC v.1942 64 bit (AMD64)]",
+  "versions": {
+    "torch": "2.11.0+cu130",
+    "torchvision": "0.26.0+cu130",
+    "numpy": "2.4.4",
+    "pandas": "3.0.2",
+    "opencv-python": "4.13.0.92",
+    "scikit-learn": "1.8.0"
+  },
+  "source_sha256": {
+    "predict.py": "55294f0079f1fbed634f82d834df58bd3b48abb56736d372cad9229448ca6257",
+    "data.py": "fa0f0057a13d88dfe662e27990d6dfe3831beeae145515954939fefc6bffa7e7",
+    "model.py": "2d0f4d87bebfeb353fda6a132a405a13ddc55c1546c051f363a5605e9cf1b669",
+    "metrics.py": "762269962be2d6857b3f3d095128d27c2d393638505718feea96c780e1526436",
+    "xray_io.py": "eb954bb4fa00dfe6de5d5bb30b61d4e9995cd9a7a99d104cdaeb361e9b1c29dc"
+  },
+  "images": 1422,
+  "studies": 859,
+  "macro_auc": 0.8100250622749824,
+  "per_class": [
+    0.7414171656686627,
+    0.8556585782863155,
+    0.7798277982779828,
+    0.7543132297166654,
+    0.883765778401122,
+    0.790024355087231,
+    0.7851919276789743,
+    0.7285300297036875,
+    0.9060357005265186,
+    0.875486059402664
+  ],
+  "historical_macro_auc": 0.8100250622749824,
+  "max_probability_difference_from_historical": 0.0,
+  "historical_predictions_match_within_1e_6": true
+}

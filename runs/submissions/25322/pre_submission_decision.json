@@ -1,0 +1,22 @@
+{
+  "created_utc": "2026-10-29T15:33:08.664106+00:00",
+  "decision": "retain existing B0 + ConvNeXt equal-probability ensemble",
+  "reason": "All four predeclared V2S-containing candidates score below existing baseline; triple is larger and slower without confirmed gain",
+  "selected_checkpoints": [
+    {
+      "path": "runs\\baseline_local_b0_224\\best.pt",
+      "sha256": "9f34364c3e6376ed8784351b267fa860d80f88243c9d08faadac9bfc09eed71e"
+    },
+    {
+      "path": "runs\\opt_b_cnxt_320\\best.pt",
+      "sha256": "b24fba02adf4171a4be1fb6696295f454263b199507968e9b9e6ee6e5732c88c"
+    }
+  ],
+  "selected_valid_auc": 0.8100250622749824,
+  "candidate_with_v2s_max_valid_auc": 0.8093269181377961,
+  "training_complete": true,
+  "validation_complete": true,
+  "test_predictions_generated": false,
+  "submission_package_updated": false,
+  "official_t4_verified": false
+}
