@@ -119,11 +119,15 @@ if (PACK / "train_index.csv").exists():
 
 print()
 print("=" * 62)
-print("3/4 折文件（必须与我这边 sha 一致）")
+print("3/4 折文件（必须与我这边 sha 一致；5 折全查）")
 print("=" * 62)
-EXPECT = {3: ("3386beb8", 3702), 4: ("849c1e57", 3702)}
+# 2026-10-31 补：原版只查 fold3/fold4（那是队友A 交接时手上只有这两折）。
+# 但做 stacking / 跨折配对要用全部 5 折，只查两折会让 fold0-2 被换掉了也发现不了。
+# 第二个数 = valid_rows 的**图级**行数（不是 Study 数；5 折合计必须 = 30344）。
+EXPECT = {0: ("9be06dfb", 6065), 1: ("6ae63ea2", 6109), 2: ("7961d022", 6044),
+          3: ("3386beb8", 6097), 4: ("849c1e57", 6029)}
 import numpy as np
-for k, (sha_want, n_study_want) in EXPECT.items():
+for k, (sha_want, n_row_want) in EXPECT.items():
     f = CV / f"fold{k}.npz"
     if not f.exists():
         mark(False, f"缺 {f}")
@@ -132,6 +136,7 @@ for k, (sha_want, n_study_want) in EXPECT.items():
     va = z["valid_rows"]
     sha = hashlib.sha1(np.ascontiguousarray(va).tobytes()).hexdigest()[:8]
     mark(sha == sha_want, f"fold{k} valid_rows sha={sha}（要求 {sha_want}）")
+    mark(len(va) == n_row_want, f"fold{k} 验证图数={len(va)}（要求 {n_row_want}）")
     print(f"         训练 {len(z['train_rows'])} 图 / 验证 {len(va)} 图")
 
 print()
