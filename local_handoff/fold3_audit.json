@@ -1,0 +1,27 @@
+{
+  "fold": 3,
+  "raw_oof_auc": 0.8104532477546875,
+  "per_class": [
+    0.7159603762114223,
+    0.8493192881967571,
+    0.8099195750237417,
+    0.7115462826529482,
+    0.8722967858263933,
+    0.7925231836514429,
+    0.8052202156353829,
+    0.7579301157665825,
+    0.908532700604312,
+    0.8812839539778929
+  ],
+  "images": 6097,
+  "studies": 3702,
+  "patients": 2211,
+  "oof_sha256": "38d423056873abcbe2c83d6840f98ccebcd650bad2ff71f41da55bed9d026256",
+  "rows_and_labels_verified": true,
+  "pack_selected_auc": 0.8092598395804297,
+  "best_epoch": 5,
+  "raw_minus_pack": 0.0011934081742578373,
+  "raw_pack_gap_within_0_003": true,
+  "score_in_document_reference_band": true,
+  "training_validation_seconds": 1571.2
+}

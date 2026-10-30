@@ -1,0 +1,67 @@
+{
+  "commit": "55d70b347301a2c9b2d1e13ac7adb9001f28237a",
+  "files": {
+    "runs/cv_v7_fold3/meta.json": {
+      "sha256": "9ae5663a468ca310c944ba874924b3c86717dc8c2941284cbccf490ea832896d",
+      "bytes": 5212
+    },
+    "runs/cv/oof_fold3.npz": {
+      "sha256": "38d423056873abcbe2c83d6840f98ccebcd650bad2ff71f41da55bed9d026256",
+      "bytes": 202910
+    },
+    "runs/cv_v7_fold4/meta.json": {
+      "sha256": "fe70c9fc00866df697ccc604848156ce52befa80bb58602882417ba3af96faa4",
+      "bytes": 5212
+    },
+    "runs/cv/oof_fold4.npz": {
+      "sha256": "15b00200ac7e5bf4f147b710034be1719d26dded7c43c2d2d9b199ab8e3ce96a",
+      "bytes": 200687
+    },
+    "local_handoff/preflight.json": {
+      "sha256": "d245a838428cf5013c18575eaeeca71c817844bf51bdc5eda36a2549741354ae",
+      "bytes": 4702
+    },
+    "local_handoff/selfcheck.log": {
+      "sha256": "6e9e8b0c8a10d388d5b7b8cab157b725286c5cfb85fb86ca6da07eb940b759d2",
+      "bytes": 1557
+    },
+    "local_handoff/requirements.lock.txt": {
+      "sha256": "382ad0b8cd2303738d834f98b0b4579d13c3815fc26a7679813b7a02439727fb",
+      "bytes": 423
+    },
+    "local_handoff/plan.json": {
+      "sha256": "51654b7e5bb09b1edbaccaaaf523312a3bad1f187aaa7a40721e4e22bcc915f2",
+      "bytes": 7246
+    },
+    "local_handoff/fivefold_summary.json": {
+      "sha256": "9d9bb69896eb70792fe29f1f18a0ea56bd8f10589243a5eb1d40b26ede1b19c9",
+      "bytes": 4618
+    },
+    "local_handoff/fold3_train.log": {
+      "sha256": "a512793f58d2456f8e67349ff11b96730ffa23fd17232d848a7fdaac527b8752",
+      "bytes": 1499
+    },
+    "local_handoff/fold3_predict.log": {
+      "sha256": "d3b1da8f7f855bb25da46fe92c6ea0e018fb1a314d69e97c7c487b2b652d6d9c",
+      "bytes": 555
+    },
+    "local_handoff/fold4_train.log": {
+      "sha256": "8126929b48305129291ba0b437865b5a3f5598506c9805edd51b9337f717ae57",
+      "bytes": 1514
+    },
+    "local_handoff/fold4_predict.log": {
+      "sha256": "38cde5cfd3274168c0c6515f2316361e385839ad5273054f7d68a10893ae9f85",
+      "bytes": 555
+    }
+  },
+  "local_optional_weights": {
+    "fold3": {
+      "path": "D:\\Contests\\ncccu\\\u4eba\u5de5\u667a\u80fd\u6311\u6218\u8d5b\\runs\\team_cv_handoff_55d70b3\\models\\fold3\\best.pt",
+      "sha256": "2ae68adc77d4d36bf5cc41c8b48c8752d77c4120d08677355c9b6b19963ffe3b"
+    },
+    "fold4": {
+      "path": "D:\\Contests\\ncccu\\\u4eba\u5de5\u667a\u80fd\u6311\u6218\u8d5b\\runs\\team_cv_handoff_55d70b3\\models\\fold4\\best.pt",
+      "sha256": "d09186df4f4e0c06d503f1c04bf278f55c808a49e304d7f35664593d3460849c"
+    }
+  }
+}

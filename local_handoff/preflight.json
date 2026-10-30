@@ -1,0 +1,133 @@
+{
+  "commit": "55d70b347301a2c9b2d1e13ac7adb9001f28237a",
+  "python": "3.10.20",
+  "executable": "D:\\Contests\\ncccu\\team_cv_env310\\Scripts\\python.exe",
+  "versions": {
+    "torch": "2.14.0+cu130",
+    "torchvision": "0.29.0+cu130",
+    "numpy": "1.26.4",
+    "pandas": "2.3.3",
+    "opencv-python": "4.10.0.84",
+    "pillow": "12.3.0",
+    "scikit-learn": "1.7.2"
+  },
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "capability": [
+    12,
+    0
+  ],
+  "cuda_build": "13.0",
+  "torch_cuda_arches": [
+    "sm_75",
+    "sm_80",
+    "sm_86",
+    "sm_90",
+    "sm_100",
+    "sm_120"
+  ],
+  "environment_difference": "Python3.10.20 vs documented3.10.11; CUDA13.0 vs teammate12.6. Core framework and data library release versions aligned; CUDA variant adjusted for RTX5060 as handoff permits.",
+  "sources": {
+    "code/train.py": "20c3ef3da304322a814dfe4a00b70cdf36a1baeebe0a734249840c145aa0634c",
+    "code/data.py": "fa0f0057a13d88dfe662e27990d6dfe3831beeae145515954939fefc6bffa7e7",
+    "code/model.py": "2d0f4d87bebfeb353fda6a132a405a13ddc55c1546c051f363a5605e9cf1b669",
+    "code/predict.py": "55294f0079f1fbed634f82d834df58bd3b48abb56736d372cad9229448ca6257",
+    "code/metrics.py": "762269962be2d6857b3f3d095128d27c2d393638505718feea96c780e1526436",
+    "code/xray_io.py": "eb954bb4fa00dfe6de5d5bb30b61d4e9995cd9a7a99d104cdaeb361e9b1c29dc",
+    "tools/selfcheck.py": "0d8dde921ca9ae7d616fc8b828ebb028e9ea5661b724d67b9a8819f93597ea2d",
+    "tools/predict_oof.py": "7ef4f4da04f30b7f10e35036a8bcd539a5221ce6f3f468c3d023e8ce559329bb"
+  },
+  "pack": {
+    "shape": [
+      30344,
+      320,
+      320,
+      3
+    ],
+    "dtype": "uint8",
+    "bytes": 9321676928,
+    "head_tail_size_fingerprint": "cb131e89088a231c",
+    "sha256": "b1775f1ffac9baf2c454a5332618bf7333ad5a13d49245debf012729ad490a76",
+    "index_sha256": "206eaac07cf5e7e55bfa04e5708edcf9b18f1243d3e2749f73580f65b16de114",
+    "source_csv_sha256": "3a07b4bb5c81758718d4ccb69885c9160103aeb55ab8206c71fef152de334f17"
+  },
+  "folds": {
+    "0": {
+      "fold_sha256": "bcefc2ba6d019a0814ea8b9519052c055963bc0a8f1c041344067b15206fd753",
+      "train_images": 24279,
+      "valid_images": 6065,
+      "train_studies": 14810,
+      "valid_studies": 3703,
+      "train_patients": 8844,
+      "valid_patients": 2211,
+      "patient_overlap": 0,
+      "valid_rows_sha8": "9be06dfb"
+    },
+    "1": {
+      "fold_sha256": "ec15fec7d14b0bd028eb042036dba0e20a867cd5f6a66f0ff01a689f08d42e23",
+      "train_images": 24235,
+      "valid_images": 6109,
+      "train_studies": 14810,
+      "valid_studies": 3703,
+      "train_patients": 8844,
+      "valid_patients": 2211,
+      "patient_overlap": 0,
+      "valid_rows_sha8": "6ae63ea2"
+    },
+    "2": {
+      "fold_sha256": "b7c0f67850e61396e074a9ea6a92b38bd91f71ce964d1d8ef6e965799e81414c",
+      "train_images": 24300,
+      "valid_images": 6044,
+      "train_studies": 14810,
+      "valid_studies": 3703,
+      "train_patients": 8844,
+      "valid_patients": 2211,
+      "patient_overlap": 0,
+      "valid_rows_sha8": "7961d022"
+    },
+    "3": {
+      "fold_sha256": "a2887c7f377a880e02a4de5714f9755efb127ed533418eac427c175a49500004",
+      "train_images": 24247,
+      "valid_images": 6097,
+      "train_studies": 14811,
+      "valid_studies": 3702,
+      "train_patients": 8844,
+      "valid_patients": 2211,
+      "patient_overlap": 0,
+      "valid_rows_sha8": "3386beb8"
+    },
+    "4": {
+      "fold_sha256": "6921e518274aa05639ca12e0284db0847a19a449cdc7f5515f0f6c3fb0a86a3a",
+      "train_images": 24315,
+      "valid_images": 6029,
+      "train_studies": 14811,
+      "valid_studies": 3702,
+      "train_patients": 8844,
+      "valid_patients": 2211,
+      "patient_overlap": 0,
+      "valid_rows_sha8": "849c1e57"
+    }
+  },
+  "pretrain": {
+    "path": "C:\\Users\\29564\\.cache\\torch\\hub\\checkpoints\\convnext_tiny-983f1562.pth",
+    "sha256": "983f1562536e84ff750a1576fb08e54de751dbf2e17c0d8a4a13704341fdcd3d"
+  },
+  "smoke": {
+    "steps": 3,
+    "finite_losses": [
+      0.7325323820114136,
+      0.5384302735328674,
+      0.3920888602733612
+    ],
+    "seconds": 14.31477630000154,
+    "peak_allocated_MiB": 2388.76123046875,
+    "weights_discarded": true
+  },
+  "selfcheck": {
+    "original_script_unmodified": true,
+    "failures": [
+      "[FAIL] \u7f3a data\\pack320\\test.npy"
+    ],
+    "disposition": "Only missing unused test.npy accepted per handoff section 4; all training/fold checks pass."
+  },
+  "test_usage": "No test images or predictions used. Original selfcheck reports missing optional test.npy; not needed for train-only CV."
+}

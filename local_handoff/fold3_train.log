@@ -1,0 +1,17 @@
+D:\Contests\ncccu\team_cv_env310\Scripts\python.exe -u code/train.py --model convnext_tiny --img-size 320 --batch-size 16 --epochs 10 --warmup-epochs 1 --lr 2e-4 --weight-decay 1e-3 --pos-weight auto --pos-weight-cap 5 --dropout 0.15 --pretrained --select-by auc --pack data/pack320 --workers 0 --seed 42 --fold runs/cv/fold3.npz --tag cv_v7_fold3
+[CV] fold=fold3  训练 24247 图 / 验证 6097 图
+[数据] 训练 24247 图 / 14811 Study ｜ 验证 6097 图 / 3702 Study
+[模型] convnext_tiny 预训练 | 27.8M 参数 | fp32 约 111 MB（500MB红线内）
+[损失] pos_weight: [5.0, 5.0, 5.0, 5.0, 5.0, 4.400000095367432, 4.300000190734863, 3.5, 3.5, 1.399999976158142]
+[损失] 目标 = bce
+[ep1/10] loss=0.7274 AUC图=0.7811 AUCStudy=0.7764 F1=0.3726 (170.4s)
+[ep2/10] loss=0.6718 AUC图=0.8017 AUCStudy=0.7925 F1=0.3820 (155.8s)
+[ep3/10] loss=0.6488 AUC图=0.8012 AUCStudy=0.7931 F1=0.4078 (155.3s)
+[ep4/10] loss=0.6259 AUC图=0.8122 AUCStudy=0.8044 F1=0.4387 (155.8s)
+[ep5/10] loss=0.5956 AUC图=0.8167 AUCStudy=0.8093 F1=0.4252 (155.2s)
+[ep6/10] loss=0.5517 AUC图=0.8115 AUCStudy=0.8076 F1=0.4495 (155.6s)
+[ep7/10] loss=0.488 AUC图=0.8083 AUCStudy=0.8033 F1=0.4353 (155.2s)
+[ep8/10] loss=0.4168 AUC图=0.8024 AUCStudy=0.7982 F1=0.4348 (156.2s)
+[ep9/10] loss=0.3574 AUC图=0.7958 AUCStudy=0.7913 F1=0.4298 (155.4s)
+[ep10/10] loss=0.3326 AUC图=0.7948 AUCStudy=0.7902 F1=0.4307 (156.3s)
+[完成] best Study-AUC=0.8093 → runs\cv_v7_fold3\best.pt + meta.json（台账用）

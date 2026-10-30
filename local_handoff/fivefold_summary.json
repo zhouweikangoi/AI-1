@@ -1,0 +1,148 @@
+{
+  "created_utc": "2026-10-30T05:06:08.233455+00:00",
+  "commit": "55d70b347301a2c9b2d1e13ac7adb9001f28237a",
+  "fold_scores": [
+    {
+      "fold": 0,
+      "raw_oof_auc": 0.7976669526561059,
+      "per_class": [
+        0.6862853986160377,
+        0.8530591850128273,
+        0.7807084962620043,
+        0.6936178028951477,
+        0.8703398284403872,
+        0.784468986849343,
+        0.7962629364022845,
+        0.7336477730430214,
+        0.9058261397256406,
+        0.8724529793143654
+      ],
+      "images": 6065,
+      "studies": 3703,
+      "patients": 2211,
+      "oof_sha256": "1e63953049fe0571e388384e06e4bf411de7c3546babdee58f322576d8e70201",
+      "rows_and_labels_verified": true
+    },
+    {
+      "fold": 1,
+      "raw_oof_auc": 0.8055786975809639,
+      "per_class": [
+        0.7423731111494564,
+        0.8100906381061316,
+        0.7929933157888235,
+        0.7107732099376622,
+        0.8637362485215058,
+        0.8055868080903509,
+        0.8063703882328741,
+        0.7347841196750639,
+        0.9023718982236616,
+        0.8867072380841093
+      ],
+      "images": 6109,
+      "studies": 3703,
+      "patients": 2211,
+      "oof_sha256": "9429113ee95d9d1c44d7724e0c0a2079601c8121bb52eb9851cecf71577f9dcb",
+      "rows_and_labels_verified": true
+    },
+    {
+      "fold": 2,
+      "raw_oof_auc": 0.7983817427243898,
+      "per_class": [
+        0.6746065613745499,
+        0.8111181821418401,
+        0.77831368842433,
+        0.7291167400063672,
+        0.8714045734420779,
+        0.8031830601092895,
+        0.792408593810463,
+        0.7470469081918117,
+        0.9012435398643439,
+        0.8753755798788241
+      ],
+      "images": 6044,
+      "studies": 3703,
+      "patients": 2211,
+      "oof_sha256": "f978f0da3142e7849a643a1ad1e7bfe793cbda2f9f0d80b9ac2d1351c0bb83c8",
+      "rows_and_labels_verified": true
+    },
+    {
+      "fold": 3,
+      "raw_oof_auc": 0.8104532477546875,
+      "per_class": [
+        0.7159603762114223,
+        0.8493192881967571,
+        0.8099195750237417,
+        0.7115462826529482,
+        0.8722967858263933,
+        0.7925231836514429,
+        0.8052202156353829,
+        0.7579301157665825,
+        0.908532700604312,
+        0.8812839539778929
+      ],
+      "images": 6097,
+      "studies": 3702,
+      "patients": 2211,
+      "oof_sha256": "38d423056873abcbe2c83d6840f98ccebcd650bad2ff71f41da55bed9d026256",
+      "rows_and_labels_verified": true,
+      "pack_selected_auc": 0.8092598395804297,
+      "best_epoch": 5,
+      "raw_minus_pack": 0.0011934081742578373,
+      "raw_pack_gap_within_0_003": true,
+      "score_in_document_reference_band": true,
+      "training_validation_seconds": 1571.2
+    },
+    {
+      "fold": 4,
+      "raw_oof_auc": 0.7976818890262539,
+      "per_class": [
+        0.6915778452014549,
+        0.8227287496389771,
+        0.8037652837132004,
+        0.6901767456414053,
+        0.8646739073806834,
+        0.7906152108982298,
+        0.7950231190722856,
+        0.7398812829416443,
+        0.8968162481387167,
+        0.8815604976359408
+      ],
+      "images": 6029,
+      "studies": 3702,
+      "patients": 2211,
+      "oof_sha256": "15b00200ac7e5bf4f147b710034be1719d26dded7c43c2d2d9b199ab8e3ce96a",
+      "rows_and_labels_verified": true,
+      "pack_selected_auc": 0.7975364432485039,
+      "best_epoch": 6,
+      "raw_minus_pack": 0.00014544577774999734,
+      "raw_pack_gap_within_0_003": true,
+      "score_in_document_reference_band": true,
+      "training_validation_seconds": 1566.6000000000001
+    }
+  ],
+  "pooled_oof_auc": 0.7966702711945215,
+  "mean_fold_auc": 0.8019525059484802,
+  "pooled_per_class": [
+    0.6886390541796421,
+    0.825368288574727,
+    0.7877787855181664,
+    0.6962225454980824,
+    0.8643581542918568,
+    0.7929247746515999,
+    0.7957820002439593,
+    0.7383240853580307,
+    0.8993361698905481,
+    0.8779688537386025
+  ],
+  "images": 30344,
+  "studies": 18513,
+  "patients": 11055,
+  "row_coverage_exactly_once": true,
+  "patient_fold_disjoint": true,
+  "caveats": [
+    "Each fold selected best epoch on the same fold; development OOF has model-selection optimism.",
+    "Cross-fold probability scales can differ. Pooled AUC and mean per-fold AUC are both reported.",
+    "No fixed 35x precision or 0.001 resolution guarantee; future candidate comparisons need patient-paired uncertainty.",
+    "CUDA13.0/Python3.10.20 differs from teammate CUDA12.6/Python3.10.11; remaining specified core library releases aligned."
+  ]
+}

@@ -1,0 +1,11 @@
+D:\Contests\ncccu\team_cv_env310\Scripts\python.exe -u tools/predict_oof.py --fold runs/cv/fold3.npz --ckpt runs/cv_v7_fold3/best.pt --out runs/cv/oof_fold3.npz
+[OOF] fold3.npz: 6097 张图待推理
+[融合] 加载 1 个模型，输入 [320]px：['cv_v7_fold3']
+  1000/6097  22s  (45 张/s)
+  2000/6097  45s  (44 张/s)
+  3000/6097  68s  (44 张/s)
+  4000/6097  91s  (44 张/s)
+  5000/6097  114s  (44 张/s)
+  6000/6097  138s  (44 张/s)
+  6097/6097  140s  (44 张/s)
+[OOF] Study 级 Macro-AUC = 0.8105（3702 Study）→ runs\cv\oof_fold3.npz
