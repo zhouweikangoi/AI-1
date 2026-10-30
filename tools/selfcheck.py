@@ -1,10 +1,13 @@
-"""队友机器自检：环境、数据、折文件三项一次性核对。
+"""队友机器自检：环境、数据、折文件、预测缓存四项一次性核对。
 
 用法：
     python tools/selfcheck.py
 
 输出可直接整段粘贴回传。任何一项 FAIL 都不要开始训练——
 数据或折文件不一致会让 5 个 fold 的 OOF 无法合并，白跑两小时。
+第 4 项（预测缓存）是 2026-10-30 补的：当时发现 5 个
+`*_valid_fp16.npz` 的字节头是 `Subject_`，实际是误写进去的 submission CSV，
+`np.load` 直接抛 UnpicklingError，却一直到跑融合评估才暴露。
 """
 import hashlib
 import sys
@@ -37,7 +40,7 @@ def head_tail_hash(p: Path, n: int = 1 << 20) -> str:
 
 
 print("=" * 62)
-print("1/3 环境")
+print("1/4 环境")
 print("=" * 62)
 try:
     import torch
@@ -65,7 +68,7 @@ except Exception as e:
 
 print()
 print("=" * 62)
-print("2/3 数据")
+print("2/4 数据")
 print("=" * 62)
 
 
@@ -116,7 +119,7 @@ if (PACK / "train_index.csv").exists():
 
 print()
 print("=" * 62)
-print("3/3 折文件（必须与我这边 sha 一致）")
+print("3/4 折文件（必须与我这边 sha 一致）")
 print("=" * 62)
 EXPECT = {3: ("3386beb8", 3702), 4: ("849c1e57", 3702)}
 import numpy as np
@@ -130,6 +133,36 @@ for k, (sha_want, n_study_want) in EXPECT.items():
     sha = hashlib.sha1(np.ascontiguousarray(va).tobytes()).hexdigest()[:8]
     mark(sha == sha_want, f"fold{k} valid_rows sha={sha}（要求 {sha_want}）")
     print(f"         训练 {len(z['train_rows'])} 图 / 验证 {len(va)} 图")
+
+print()
+print("=" * 62)
+print("4/4 预测缓存（runs/.cache_valid_pred，缺目录不算错）")
+print("=" * 62)
+CACHE = Path("runs/.cache_valid_pred")
+if not CACHE.is_dir():
+    print("  [--]   没有缓存目录，跳过（只有做融合评估时才需要）")
+else:
+    n_ok = 0
+    bad = []
+    for f in sorted(CACHE.glob("*_valid_fp16.npz")):
+        try:
+            z = np.load(f, allow_pickle=True)
+        except Exception as e:
+            # 最常见：被 submission CSV 覆盖。文件头是 "Subject_" 而不是 "PK"。
+            with open(f, "rb") as fh:
+                head = fh.read(8)
+            bad.append(f"{f.name}（头={head!r}，{type(e).__name__}）")
+            continue
+        need = {"p", "y", "sid"}
+        miss = need - set(z.files)
+        if miss:
+            bad.append(f"{f.name}（缺键 {sorted(miss)}）")
+        else:
+            n_ok += 1
+    mark(not bad, f"缓存 {n_ok} 个有效" + (f"，{len(bad)} 个损坏" if bad else ""))
+    for b in bad:
+        print(f"         损坏：{b}")
+        print("         → 这是缓存，删掉重跑推理即可，不影响任何历史结论")
 
 print()
 print("=" * 62)
