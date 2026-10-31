@@ -14,6 +14,20 @@
 ----
     python tools/pair_boot.py --a v7_cnxT_320_light --b v19_cnxT_320_viewcond
     python tools/pair_boot.py --a v2_b0_320_reg --b v7_cnxT_320_light --n 1000
+    python tools/pair_boot.py --a v22_v7seed2 --b v7_cnxT_320_light --n 300 --per-class
+
+⚠️ 判定口径（2026-10-31 起）
+---------------------------
+本工具的 bootstrap 只覆盖「valid 只有 859 Study」这一种误差，
+**不含「重新训练一次会变多少」**。两者量级接近（配对 σ ≈ 0.0046 vs 跨 seed σ = 0.0053），
+所以它会给"只换了 seed"的两个模型判出"B 显著更好"（实测 v22_v7seed2 vs v7：
+Δ +0.0117、CI 不含零、P=98.3%，而两者配方逐位相同）。
+
+因此输出现有两条判定：
+  1) `判定：` —— 原有 bootstrap 判定，措辞未改，便于与历史日志对齐
+  2) `[门槛]` —— 新增，|Δ| ≥ 重训练噪声门槛 且 CI 不跨零，才算「可判」
+两者冲突时以 `[门槛]` 为准，工具会打 ⚠️ 明示。
+门槛值来源 `31-逐类噪声门槛表.md`（4 seed 实测），**不要手改**。
 """
 import argparse
 import sys
@@ -27,6 +41,60 @@ sys.path.insert(0, str(ROOT / "code"))
 from metrics import aggregate_study, macro_auc  # noqa: E402
 
 CACHE = ROOT / "runs" / ".cache_valid_pred"
+
+# ============================================================================
+# 噪声门槛（唯一来源：31-逐类噪声门槛表.md，4 seed 实测，不要手改）
+#
+# 为什么需要它：本工具的 P(Δ>0) 是「条件于这两个已训练好的模型」的配对 bootstrap，
+# 只覆盖「valid 只有 859 Study」这一种误差，**完全不含「重新训练一次会变多少」**。
+# 所以它会给"只换了 seed"的两个模型判出"显著更好"
+# （v22_v7seed2 vs v7：Δ +0.0117、CI 不含零、P=98.3%，而两者配方逐位相同）。
+#
+# 门槛 = 2√2·σ（两次独立训练的配对噪声是 σ√2，取 2 倍）。
+# 判定必须同时满足：|Δ| ≥ 门槛 且 bootstrap CI 不跨零。否则一律「噪声内」。
+# ============================================================================
+NOISE = {  # idx: (sigma, min_delta)
+    0: (0.0110, 0.0311),
+    1: (0.0118, 0.0334),
+    2: (0.0081, 0.0228),
+    3: (0.0127, 0.0358),
+    4: (0.0030, 0.0084),
+    5: (0.0074, 0.0209),
+    6: (0.0041, 0.0116),
+    7: (0.0095, 0.0268),
+    8: (0.0018, 0.0050),
+    9: (0.0043, 0.0121),
+}
+MACRO_SIGMA, MACRO_THRESH = 0.0053, 0.0150
+
+
+def gate(delta, lo, hi, thresh):
+    """双重判定：幅度够门槛 且 CI 不跨零 才算「可判」"""
+    if abs(delta) < thresh:
+        return "噪声内"
+    if lo > 0:
+        return "可判：正向"
+    if hi < 0:
+        return "可判：负向"
+    return "噪声内"
+
+
+def auc_per_class(y, p):
+    """逐类 AUC（秩和，与 fast_auc 同口径），无效类返回 nan"""
+    from scipy.stats import rankdata
+
+    out = []
+    for k in range(y.shape[1]):
+        yt = y[:, k]
+        n1 = float(yt.sum())
+        n0 = float(len(yt) - n1)
+        if n1 == 0 or n0 == 0:
+            out.append(float("nan"))
+            continue
+        ranks = rankdata(p[:, k], method="average")
+        out.append((ranks[yt == 1].sum() - n1 * (n1 + 1) / 2.0) / (n1 * n0))
+    return out
+
 
 
 def fast_auc(y, p):
@@ -60,6 +128,8 @@ def main():
     ap.add_argument("--b", required=True)
     ap.add_argument("--n", type=int, default=1500)
     ap.add_argument("--split", default="valid")
+    ap.add_argument("--per-class", action="store_true",
+                    help="追加逐类表（idx/类名/A/B/Δ/门槛/判定）。不带时输出与历史版本一致")
     args = ap.parse_args()
 
     pa, ya, sid = load(args.a)
@@ -94,6 +164,7 @@ def main():
     grp = {s: np.where(subj == s)[0] for s in uniq}
     rng = np.random.default_rng(7)
     da, db, dd = [], [], []
+    pa_cls, pb_cls = [], []
     for _ in range(args.n):
         pick = rng.choice(uniq, size=len(uniq), replace=True)
         idx = np.concatenate([grp[s] for s in pick])
@@ -102,6 +173,10 @@ def main():
         if np.isnan(ma) or np.isnan(mb):
             continue
         da.append(ma); db.append(mb); dd.append(mb - ma)
+        if args.per_class:
+            # 逐类沿用**同一次**重采样索引，不是每类各采一次
+            pa_cls.append(auc_per_class(ya_s[idx], pa_s[idx]))
+            pb_cls.append(auc_per_class(yb_s[idx], pb_s[idx]))
     da, db, dd = np.array(da), np.array(db), np.array(dd)
 
     lo, hi = np.percentile(dd, [2.5, 97.5])
@@ -118,7 +193,39 @@ def main():
     else:
         verdict = "不显著（两者无法区分）"
     print(f"  判定：{verdict}")
+
+    # 门槛判定：bootstrap 只看抽样误差，必须再过一道重训练噪声门槛
+    d_macro = base_b - base_a
+    v_gate = gate(d_macro, lo, hi, MACRO_THRESH)
+    print(f"[门槛] macro |Δ| = {abs(d_macro):.4f} vs 门槛 {MACRO_THRESH:.4f}"
+          f"（σ {MACRO_SIGMA:.4f}，来源 31-逐类噪声门槛表.md）→ {v_gate}")
+    if v_gate == "噪声内" and verdict != "不显著（两者无法区分）":
+        print(f"       ⚠️ 上一条「{verdict}」不成立：bootstrap 只覆盖"
+              f"「valid 只有 859 Study」这一种误差，不含重训练方差；"
+              f"幅度 {abs(d_macro):.4f} 未达门槛 {MACRO_THRESH:.4f}")
+
     print(f"\n[换算线上] 线上 σ ≈ {dd.std()*0.78:.4f}（test 136 患者 vs valid 228）")
+
+    if args.per_class:
+        from data import CLASS_NAMES
+
+        A_cls = auc_per_class(ya_s, pa_s)
+        B_cls = auc_per_class(yb_s, pb_s)
+        PA_arr = np.array(pa_cls)
+        PB_arr = np.array(pb_cls)
+        print("\n[逐类] 与 macro 同一套重采样；判定需 |Δ|≥门槛 且 CI 不跨零")
+        print("  idx 类名             A        B         Δ      门槛     判定")
+        for k in range(10):
+            if np.isnan(A_cls[k]):
+                continue
+            d_k = B_cls[k] - A_cls[k]
+            dv_k = PB_arr[:, k] - PA_arr[:, k]
+            lo_k, hi_k = np.percentile(dv_k, [2.5, 97.5])
+            th = NOISE[k][1]
+            print(f"  {k:3d} {CLASS_NAMES[k]:<13} {A_cls[k]:.4f}  {B_cls[k]:.4f}  "
+                  f"{d_k:+.4f}  {th:.4f}  "
+                  f"{gate(d_k, lo_k, hi_k, th):<9} "
+                  f"CI[{lo_k:+.4f},{hi_k:+.4f}]")
 
 
 if __name__ == "__main__":
