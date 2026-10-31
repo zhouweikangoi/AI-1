@@ -27,6 +27,11 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from data import NUM_CLASSES, VIEW_POSITIONS, build_loaders
+
+# AMP 精度开关（2026-10-31）：默认保持历史行为 fp16，不改变任何已有实验；
+# 加 bf16 选项是因为 GroupNorm 在 fp16 下方差容易失精度 —— BiT 系（全 GN）
+# 的原生训练用 bf16/fp32，用 fp16 可能压住排序能力。由 --amp-dtype 设置。
+AMP_DTYPE = torch.float16
 from metrics import aggregate_study, macro_auc, macro_f1
 from model import HEADS, add_view_cond, build_model, replace_head
 
@@ -209,7 +214,7 @@ def evaluate(model, loader, device, with_view: bool = False):
         x, y, sid = batch[0], batch[1], batch[2]
         x = x.to(device, non_blocking=True)
         vp = batch[3].to(device, non_blocking=True) if with_view else None
-        with torch.amp.autocast("cuda"):
+        with torch.amp.autocast("cuda", dtype=AMP_DTYPE):
             p = model(x, vp) if with_view else model(x)
         ps.append(torch.sigmoid(p.float()).cpu())
         ys.append(y)
@@ -375,6 +380,15 @@ def main():
                     help="Mixup 的 Beta(α,α) 参数，0=关闭。《补充说明》第4条明确允许 "
                          "Mixup/CutMix。多标签必须用 max 合并标签——线性插值会造出"
                          "\"半个病\"这种不存在的标签，等价于给所有类注入虚假负例")
+    ap.add_argument("--amp-dtype", choices=["fp16", "bf16"], default="fp16",
+                    help="混合精度 dtype。默认 fp16 = 历史全部实验的行为；"
+                         "bf16 用于 GroupNorm 骨干（BiT 全 GN）—— GN 的方差在 fp16 "
+                         "下易失精度，bf16 与 fp32 同动态范围，不需要 loss scaling")
+    ap.add_argument("--norm", choices=["imagenet", "bit"], default="imagenet",
+                    help="输入归一化方案。imagenet=全项目历史默认；bit=mean/std 全 0.5 "
+                         "（等价把像素映射到 [-1,1]），BiT-M 权重的原生预处理。"
+                         "换预训练来源时这里必须一起换，否则第一层响应失真。"
+                         "该值会写进 meta.json，推理侧自动恢复")
     args = ap.parse_args()
     if args.mixup > 0 and args.study_mil:
         raise SystemExit("--mixup 与 --study-mil 互斥：混合后 batch 内的 Study 归属已不存在")
@@ -382,6 +396,12 @@ def main():
         raise SystemExit("--mixup 与 --view-cond 互斥：混合图的体位无定义")
 
     seed_all(args.seed)
+    from data import set_norm
+    _nm, _ns = set_norm(args.norm)
+    print(f"[归一化] {args.norm} | mean={_nm} std={_ns}")
+    global AMP_DTYPE
+    AMP_DTYPE = torch.bfloat16 if args.amp_dtype == "bf16" else torch.float16
+    print(f"[精度] {args.amp_dtype}")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     # MIL 下每个 batch 的图片数不同（16 个 Study 可能 16 张也可能 40 张），
     # benchmark=True 会为每个新 shape 重新搜 kernel —— 实测把一轮从 220s 拖到 745s。
@@ -506,7 +526,8 @@ def main():
         opt, lambda s: min((s + 1) / warmup_steps, 1.0)
         if s < warmup_steps else
         0.5 * (1 + np.cos(np.pi * (s - warmup_steps) / max(total_steps - warmup_steps, 1))))
-    scaler = torch.amp.GradScaler("cuda")
+    # bf16 的动态范围与 fp32 相同，不需要 loss scaling（scaler 反而会干扰）
+    scaler = torch.amp.GradScaler("cuda", enabled=(args.amp_dtype == "fp16"))
     ema = EMA(model, args.ema_decay) if args.ema else None
 
     meta = {"args": vars(args), "n_params": n_params, "size_mb_fp32": size_mb,
@@ -553,7 +574,7 @@ def main():
                 x = lam * x + (1.0 - lam) * x[perm]
                 y = torch.maximum(y, y[perm])
             opt.zero_grad(set_to_none=True)
-            with torch.amp.autocast("cuda"):
+            with torch.amp.autocast("cuda", dtype=AMP_DTYPE):
                 if WITH_VIEW:
                     # 条件化时传真实体位；只开辅助头时传 None（FiLM 保持恒等）
                     logits, aux = model(x, vp if args.view_cond else None,

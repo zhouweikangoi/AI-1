@@ -13,6 +13,20 @@ predict.py 调用**相同的**模型加载逻辑。训练侧与推理侧共用�
     convnext_small   IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
     convnext_base    IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
     densenet121      IMAGENET1K_V1  BSD-3-Clause(torchvision)  ✅通用自然图像
+    resnetv2_50x1_bit  IN-21K      Apache-2.0(BiT/timm)        ✅通用自然图像（非医学）
+
+关于 resnetv2_50x1_bit（BiT-M R50x1，2026-10-31 引入）：
+    来源是 Google BiT 论文的 "BiT-M" 模型（Big Transfer, arXiv:1912.11370），
+    预训练数据是 **ImageNet-21K**（1400 万张、21843 类通用自然图像），
+    不含任何医学影像 → 合规（见 09 号规则解读 §4.7：禁止的是医学类数据，
+    通用自然图像预训练一直允许，且我方从 v0 起就在用 IN-1K）。
+    权重的原始发布形态是 .npz，这里走 timm 的移植版（同名模型、已转 safetensors）。
+    两点与 torchvision 骨干不同，务必注意：
+      1) 归一化：BiT 官方用 mean=std=0.5（即输入映射到 [-1,1]），
+         而 data.py 全项目统一用 IMAGENET_MEAN/STD。**本项目仍保持 IMAGENET 归一化
+         不变**，理由是让"换骨干"保持单变量；归一化差异留作后续单独一因子验证。
+      2) 归一层：全部是 GroupNorm（0 个 BatchNorm）。因此 bs=1 / 小 batch
+         不受批统计量影响，推断侧也不依赖训练集统计量（规则第6条更安全）。
 """
 import torch.nn as nn
 from torchvision.models import (convnext_base, convnext_small, convnext_tiny,
@@ -21,7 +35,15 @@ from torchvision.models import (convnext_base, convnext_small, convnext_tiny,
 from data import NUM_CLASSES
 
 HEADS = {"efficientnet_b0": 1280, "resnet50": 2048, "convnext_tiny": 768,
-         "convnext_small": 768, "convnext_base": 1024, "densenet121": 1024}
+         "convnext_small": 768, "convnext_base": 1024, "densenet121": 1024,
+         "resnetv2_50x1_bit": 2048}
+
+# 走 timm 的骨干：项目内名 → timm 模型名。
+# 用延迟 import（在 build_model 里才 import timm），这样没装 timm 的机器
+# 仍能跑 torchvision 骨干，不会因为一条 import 整个文件起不来。
+TIMM_MODELS = {
+    "resnetv2_50x1_bit": "resnetv2_50x1_bit.goog_in21k",
+}
 
 # 权重代号 → torchvision 下载 URL（登记 A2 用）；许可证均为 BSD-3-Clause（非NC✅）
 WEIGHTS_URL = {
@@ -31,11 +53,28 @@ WEIGHTS_URL = {
     "convnext_small": "https://download.pytorch.org/models/convnext_small-0c510722.pth",
     "convnext_base": "https://download.pytorch.org/models/convnext_base-6075fbad.pth",
     "densenet121": "https://download.pytorch.org/models/densenet121-a639ec97.pth",
+    # timm 移植版（HF Hub）：timm/resnetv2_50x1_bit.goog_in21k
+    "resnetv2_50x1_bit": "https://huggingface.co/timm/resnetv2_50x1_bit.goog_in21k",
 }
 
 
 def build_model(name: str, pretrained: bool):
-    """骨干 + 出厂 ImageNet 头；10 类头在 replace_head 里替换"""
+    """骨干 + 出厂头；10 类头在 replace_head 里替换
+
+    timm 骨干用 num_classes=0 构建：本函数只负责"骨干"，头一律交给
+    replace_head 建，这样训练/推理两边的 key 名与形状必然一致。
+    """
+    if name in TIMM_MODELS:
+        try:
+            import timm
+        except ImportError as e:                      # pragma: no cover
+            raise ImportError(
+                f"{name} 需要 timm：pip install timm（本项目用 "
+                f"E:/python/project/zhoujingzhaopian/.venv）") from e
+        # 首次下载走 HF；国内网络需 HF_ENDPOINT=https://hf-mirror.com（见 26 号文档）
+        return timm.create_model(TIMM_MODELS[name], pretrained=pretrained,
+                                 num_classes=0)
+
     if name == "efficientnet_b0":
         m = efficientnet_b0(weights="IMAGENET1K_V1" if pretrained else None)
     elif name == "resnet50":
@@ -61,8 +100,19 @@ def replace_head(model, name, dropout: float = 0.2):
         efficientnet_b0 : Sequential(Dropout, Linear)          → [1] 是 Linear
         convnext_tiny   : Sequential(LayerNorm2d, Flatten, Linear) → [1] 是 Flatten
         densenet121     : Linear（单层，不能 enumerate）        → 整体替换
+        resnetv2_50x1_bit : timm ClassifierHead(global_pool, drop, fc)，
+                            fc 是 **Conv2d(2048, N, 1x1)** 而不是 Linear
+                            → 交给 timm 的 reset_classifier，别自己拼
     原先硬编码 [1] 导致 convnext_tiny 直接 AttributeError，现改为定位最后一个 Linear。
     """
+    if name in TIMM_MODELS:
+        # reset_classifier 会把 head.fc 换成 Conv2d(in, NUM_CLASSES, 1)，key 仍是
+        # head.fc.weight/bias —— 训练与推理两边同名同形。dropout 挂在 head.drop，
+        # 位于 avgpool 之后、fc 之前，与 convnext 的 (Dropout, Linear) 语义等价。
+        model.reset_classifier(NUM_CLASSES, global_pool="avg")
+        model.head.drop = nn.Dropout(dropout)
+        return model
+
     if name == "resnet50":
         model.fc = nn.Sequential(nn.Dropout(dropout),
                                  nn.Linear(model.fc.in_features, NUM_CLASSES))

@@ -44,6 +44,16 @@ def load_model(ckpt: Path, device=None, amp: bool = True):
     ckpt = Path(ckpt)
     meta = json.loads(ckpt.with_name("meta.json").read_text("utf-8"))
     ma = meta["args"]
+    # 归一化必须与训练时逐位一致（mean/std 决定第一层输入分布）。
+    # 旧 ckpt 的 meta 里没有 norm 字段 → 取默认 imagenet，与历史产物完全等价。
+    from data import set_norm
+    _nm, _ns = set_norm(ma.get("norm", "imagenet"))
+    # 两个 transform 缓存都是按 size 做 key 的，不清会把上一套归一化的
+    # Compose 复用过来 —— 融合多个 ckpt 时如果方案不同（imagenet + bit 混搭），
+    # 这会让后加载的模型吃到错误预处理，而且不报错。
+    _VF_CACHE.clear()
+    _TF_CACHE.clear()
+    print(f"[归一化] {ma.get('norm', 'imagenet')} | mean={_nm} std={_ns}")
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = replace_head(build_model(ma["model"], False), ma["model"])
     if ma.get("view_cond"):
@@ -121,6 +131,15 @@ def load_models(spec, device=None, amp: bool = True):
         models.append(m)
         sizes.append(ma["img_size"])
         metas.append(meta)
+    # 归一化是模块级全局（见 data.set_norm），融合时被最后一个 ckpt 覆盖，
+    # 而 predict_file 对所有模型共用同一套 transform。若成员方案不同，
+    # 前面的模型会静默吃到错误预处理 —— 分数掉但不报错。这里直接拒绝。
+    # 注意 metas 存的是完整 meta（含 history/args），不是 args —— 要再取一层。
+    norms = {me["args"].get("norm", "imagenet") for me in metas}
+    if len(norms) != 1:
+        raise SystemExit(
+            f"融合成员的归一化方案不一致 {sorted(norms)} —— 同一份推理通路无法同时"
+            f"满足，请拆成两次推理再合并，或统一成同一方案重训")
     if len(set(sizes)) != 1:
         print(f"[融合] 警告：模型输入尺寸不一致 {sizes} —— 按最大尺寸解码一次，"
               f"其余模型在图内缩放到各自尺寸（不会重复解码）")

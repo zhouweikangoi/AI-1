@@ -54,6 +54,37 @@ ID_OFFSET = 1                                 # 内部索引 = 官方 id - 1
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
+# ---- 归一化方案（2026-10-31 加，为 BiT-M 准备）----
+# 为什么要做成可切换：不同预训练来源对输入分布的期望不一样，喂错了会让第一层
+# 响应整体失真。BiT（Big Transfer）训练时把像素映射到 [-1,1]，即 mean=std=0.5；
+# 而 torchvision 骨干用逐通道的 ImageNet 统计量。
+# 实测同一张 valid 图（2026-10-31）：
+#     imagenet → mean −0.283, std 1.471, 范围 [−2.12, 2.64]
+#     bit      → mean −0.230, std 0.662, 范围 [−1.00, 1.00]   ← 恰好 [-1,1]
+# **缩放差 2.22×**（不是 1/0.229 = 4.37，那是系数不是倍数；别混）。
+# 此外 ImageNet 三通道均值不同（0.485/0.456/0.406），对灰度片会额外引入
+# 约 0.05 的通道间偏移 —— 而 IN-21K 的 0.5/0.5 对灰度图三通道完全对称。
+#
+# 这两个变量是**模块级可变全局**：build_train_tf / VAL_TF 在**调用时**读它们，
+# 所以必须在构造 DataLoader / 调 get_val_fast 之前调 set_norm()。
+# 训练侧由 train.py --norm 设置，推理侧由 predict.load_model 从 meta.json 恢复
+# —— 两边必须是同一个值，否则训练/推理预处理不一致，分数会无声崩掉。
+NORM_MEAN = IMAGENET_MEAN
+NORM_STD = IMAGENET_STD
+NORMS = {
+    "imagenet": (IMAGENET_MEAN, IMAGENET_STD),
+    "bit": ((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)),
+}
+
+
+def set_norm(kind: str):
+    """切换归一化方案。返回实际生效的 (mean, std) 便于打日志核对"""
+    global NORM_MEAN, NORM_STD
+    if kind not in NORMS:
+        raise ValueError(f"未知归一化方案 {kind!r}，可选 {list(NORMS)}")
+    NORM_MEAN, NORM_STD = NORMS[kind]
+    return NORM_MEAN, NORM_STD
+
 # ---- 体位（ViewPosition）编码 ----
 # 为什么需要：valid 上 AP 组 Study-AUC 只有 0.745，而 PA 有 0.873，test 主位里 AP 占 62.6%。
 # 12 个模型（换骨干/损失/分辨率/EMA/soup）AP 组全部落在 0.719–0.745，说明瓶颈不在容量，
@@ -142,7 +173,7 @@ def build_train_tf(size: int, cached: bool = False):
         transforms.RandomHorizontalFlip(0.5),
         transforms.ColorJitter(brightness=0.1, contrast=0.1),
         transforms.ToTensor(),
-        transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+        transforms.Normalize(NORM_MEAN, NORM_STD),
     ]
     return transforms.Compose(ops)
 
@@ -150,7 +181,7 @@ def build_train_tf(size: int, cached: bool = False):
 VAL_TF = lambda size: transforms.Compose([
     transforms.Resize((size, size)),
     transforms.ToTensor(),
-    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+    transforms.Normalize(NORM_MEAN, NORM_STD),
 ])
 
 
