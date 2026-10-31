@@ -12,7 +12,7 @@ COMMON="--data-root data/raw/cxr_first --model convnext_tiny --img-size 320 \
 run() {
   tag=$1; shift
   echo "=== START $tag $(date '+%m-%d %H:%M:%S') ==="
-  if $PY code/train.py $COMMON --tag "$tag" "$@" > "runs/$tag.log" 2>&1; then
+  if $PY -u code/train.py $COMMON --tag "$tag" "$@" > "runs/$tag.log" 2>&1; then
     best=$(grep -o '"best_auc": [0-9.]*' "runs/$tag/meta.json" | tail -1)
     echo "=== OK    $tag $(date '+%H:%M:%S')  $best"
   else
