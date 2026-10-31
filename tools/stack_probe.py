@@ -18,6 +18,7 @@
     python tools/stack_probe.py --only base
 """
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -27,8 +28,9 @@ from sklearn.metrics import roc_auc_score
 
 ROOT = Path(__file__).resolve().parent.parent
 CV = ROOT / "runs" / "cv"
-CLASSES = ["Atelectasis", "Cardiomegaly", "Consolidation", "Edema", "Enlarged CM",
-           "Fracture", "Lung Lesion", "Lung Opacity", "Pleural Effusion", "Pneumothorax"]
+# 类名从 code/data.py 取单一来源（2026-10-31），原因见 fusion_scan.py 同处注释。
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "code"))
+from data import CLASS_NAMES as CLASSES  # noqa: E402
 SHORT = ["idx0", "idx1", "idx2", "idx3", "idx4", "idx5", "idx6", "idx7", "idx8", "idx9"]
 
 

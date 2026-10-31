@@ -51,6 +51,18 @@ CLASS_IDS = list(range(1, NUM_CLASSES + 1))   # [1..10]，提交时直接用这�
 NO_FINDING_ID = 10                            # 与 1-9 互斥；AUC 上表现为"正常 vs 异常"
 ID_OFFSET = 1                                 # 内部索引 = 官方 id - 1
 
+# ---- 类名单一来源（2026-10-31）----
+# 顺序 = 内部 idx 顺序 = 官方 id − 1。依据 `00-赛题档案.md` §8.1：
+# CheXpert 12 类去掉 Fracture / LungLesion，剩 10 类。
+# ⚠️ 这两个列表是**唯一来源**：任何脚本要打类名一律 import 这里，不许再抄一份。
+# 曾经的代价：06/22/23 三个文档 + 两个 tools 脚本各抄一份错误的（十错七，
+# 且 Fracture / LungLesion 在赛题里根本不存在），把 idx1 Pneumothorax 显示成
+# Cardiomegaly、idx3 Pneumonia 显示成 Edema，直接导致"Edema 敏感"的错误结论。
+CLASS_NAMES = ["EnlargedCM", "Pneumothorax", "Consolidation", "Pneumonia", "Edema",
+               "Cardiomegaly", "Atelectasis", "LungOpacity", "PleuralEff", "NoFinding"]
+CLASS_NAMES_ZH = ["纵隔心影增大", "气胸", "肺部实变", "肺炎", "肺水肿",
+                  "心影扩大", "肺不张", "肺部阴影", "胸腔积液", "无异常发现"]
+
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 

@@ -9,6 +9,7 @@
 只读 runs/.cache_valid_pred/*.npz，不训练、不写文件。
 Study 级聚合口径与 code/predict.py 一致（组内 Study 均值）。
 """
+import sys
 from itertools import combinations
 from pathlib import Path
 
@@ -20,8 +21,11 @@ ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "runs" / ".cache_valid_pred"
 N_CLASS = 10
 
-CLASSES = ["Atelectasis", "Cardiomegaly", "Consolidation", "Edema", "EnlargedCM",
-           "Fracture", "LungLesion", "LungOpacity", "PleuralEff", "Pneumothorax"]
+# 类名从 code/data.py 取单一来源（2026-10-31）。原先在这里抄了一份错的
+# （十错七，Fracture/LungLesion 赛题里不存在），把 idx1 Pneumothorax 显示成
+# Cardiomegaly、idx3 Pneumonia 显示成 Edema。数值不受影响，但会误导读表的人。
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "code"))
+from data import CLASS_NAMES as CLASSES  # noqa: E402
 
 MEMBERS = {
     "v7": "v7_cnxT_320_light",     # 320, no EMA
