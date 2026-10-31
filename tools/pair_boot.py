@@ -67,6 +67,21 @@ NOISE = {  # idx: (sigma, min_delta)
 }
 MACRO_SIGMA, MACRO_THRESH = 0.0053, 0.0150
 
+# 门槛是**协议相关**的：同一个工具，换个评估协议，门槛差 4 倍以上。
+# 所以协议必须显式声明并与数据实际形态交叉校验，不能靠"我记得这时该用哪张表"。
+PROTO = {  # name: (macro_sigma, macro_thresh, 说明)
+    "single": (0.0053, 0.0150, "official valid 859 Study，两候选各训一次"),
+    "oof5": (0.0017, 0.0034, "五折 OOF 折内配对（同 seed），σ_fold=0.001712"),
+    "oof5-crossseed": (0.0038, 0.0075, "五折 OOF 但两候选 seed 不同，训练方差回来"),
+}
+
+
+def infer_protocol(n_study, has_fold):
+    """按数据形态推协议：带 fold 键或 Study 数远超 859 → 五折；否则单次 valid"""
+    if has_fold or n_study >= 2000:
+        return "oof5"
+    return "single"
+
 
 def gate(delta, lo, hi, thresh):
     """双重判定：幅度够门槛 且 CI 不跨零 才算「可判」"""
@@ -119,7 +134,8 @@ def fast_auc(y, p):
 
 def load(tag):
     z = np.load(CACHE / f"{tag}_valid_fp16.npz", allow_pickle=True)
-    return z["p"].astype(np.float32), z["y"].astype(np.float32), z["sid"]
+    return (z["p"].astype(np.float32), z["y"].astype(np.float32), z["sid"],
+            "fold" in z.files)
 
 
 def main():
@@ -130,15 +146,30 @@ def main():
     ap.add_argument("--split", default="valid")
     ap.add_argument("--per-class", action="store_true",
                     help="追加逐类表（idx/类名/A/B/Δ/门槛/判定）。不带时输出与历史版本一致")
+    ap.add_argument("--protocol", choices=sorted(PROTO), default=None,
+                    help="评估协议，决定用哪张门槛表。不给则按数据形态推断，与自己声明的不符会直接退出")
     args = ap.parse_args()
 
-    pa, ya, sid = load(args.a)
-    pb, yb, _ = load(args.b)
+    pa, ya, sid, fold_a = load(args.a)
+    pb, yb, _, fold_b = load(args.b)
     assert np.array_equal(ya, yb), "两个缓存的标签不一致，不是同一批样本"
 
     ya_s, pa_s = aggregate_study(ya, pa, sid)
     yb_s, pb_s = aggregate_study(yb, pb, sid)
     sid_stu = np.array(list(dict.fromkeys(sid)))
+
+    # ── 口径闸门：门槛与协议绑定，改协议=换尺子，必须显式声明 ──────────────
+    auto_proto = infer_protocol(len(sid_stu), fold_a or fold_b)
+    if args.protocol is not None and args.protocol != auto_proto:
+        sys.exit(
+            f"\n[口径不符] 你声明 --protocol {args.protocol}，但这份数据是 "
+            f"{len(sid_stu)} Study / {'带 fold 键' if (fold_a or fold_b) else '无 fold 键'}"
+            f" → 实际协议 {auto_proto}。\n"
+            f"  单次 valid 门槛 {PROTO['single'][1]:.4f} vs 五折门槛 {PROTO['oof5'][1]:.4f}"
+            f" 差 {PROTO['single'][1]/PROTO['oof5'][1]:.1f} 倍，用错会直接判反结论。\n"
+            f"  去掉 --protocol 让工具自己推断，或换成 --protocol {auto_proto}。")
+    proto = args.protocol or auto_proto
+    macro_sigma, macro_thresh = PROTO[proto][0], PROTO[proto][1]
 
     df = pd.read_csv(ROOT / "data/raw/cxr_first" / f"{args.split}.csv",
                      encoding="utf-8-sig", dtype=str)
@@ -196,13 +227,14 @@ def main():
 
     # 门槛判定：bootstrap 只看抽样误差，必须再过一道重训练噪声门槛
     d_macro = base_b - base_a
-    v_gate = gate(d_macro, lo, hi, MACRO_THRESH)
-    print(f"[门槛] macro |Δ| = {abs(d_macro):.4f} vs 门槛 {MACRO_THRESH:.4f}"
-          f"（σ {MACRO_SIGMA:.4f}，来源 31-逐类噪声门槛表.md）→ {v_gate}")
+    v_gate = gate(d_macro, lo, hi, macro_thresh)
+    print(f"[口径] {proto}（{PROTO[proto][2]}）｜门槛 {macro_thresh:.4f}")
+    print(f"[门槛] macro |Δ| = {abs(d_macro):.4f} vs 门槛 {macro_thresh:.4f}"
+          f"（σ {macro_sigma:.4f}，来源 31-逐类噪声门槛表.md）→ {v_gate}")
     if v_gate == "噪声内" and verdict != "不显著（两者无法区分）":
         print(f"       ⚠️ 上一条「{verdict}」不成立：bootstrap 只覆盖"
               f"「valid 只有 859 Study」这一种误差，不含重训练方差；"
-              f"幅度 {abs(d_macro):.4f} 未达门槛 {MACRO_THRESH:.4f}")
+              f"幅度 {abs(d_macro):.4f} 未达门槛 {macro_thresh:.4f}")
 
     print(f"\n[换算线上] 线上 σ ≈ {dd.std()*0.78:.4f}（test 136 患者 vs valid 228）")
 
@@ -220,6 +252,9 @@ def main():
                 continue
             d_k = B_cls[k] - A_cls[k]
             dv_k = PB_arr[:, k] - PA_arr[:, k]
+            dv_k = dv_k[~np.isnan(dv_k)]   # 某些重采样里该类无正例 → AUC nan，必须剔掉再取分位
+            if dv_k.size == 0:
+                continue
             lo_k, hi_k = np.percentile(dv_k, [2.5, 97.5])
             th = NOISE[k][1]
             print(f"  {k:3d} {CLASS_NAMES[k]:<13} {A_cls[k]:.4f}  {B_cls[k]:.4f}  "
