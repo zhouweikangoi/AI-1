@@ -1,3 +1,5 @@
 # Preserve the exact bytes used to identify the scored submission and its audit inputs.
 submission_best_local.csv -text whitespace=cr-at-eol
 runs/submissions/25322/** -text whitespace=cr-at-eol
+# Shell 脚本必须 LF：CRLF 会让 bash 报 $'\r': command not found
+*.sh text eol=lf
