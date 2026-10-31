@@ -335,10 +335,19 @@ def main():
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--view-weight", default=None,
                     help="按体位过采样，如 \"AP=1.5\"（可逗号多组）。实测 valid 上 "
-                         "AP 体位 AUC 0.7411 vs PA 0.8653，而 test 主导体位里 AP 占 "
-                         "63.8%%（train 仅 40%%）—— 短板正落在被放大的一侧")
-    ap.add_argument("--select-by", choices=["auc", "view"], default="auc",                    help="选 best.pt 的标准：auc=valid 原始 Study-AUC（默认）；"
-                         "view=按 test 体位分布分层的加权 AUC（更贴近线上构成）")
+                         "AP 体位 AUC 0.7411 vs PA 0.8653。⚠️ 2026-10-31 口径订正："
+                         "test 主导体位里 AP 占 63.8%% 是 **Study 级**，同口径下 "
+                         "train 是 54.4%%（不是 40%%，40%% 是图级）")
+    ap.add_argument("--view-match", default=None, metavar="SPLIT",
+                    help="按 SPLIT 的 Study 级主导体位构成重采样，如 --view-match valid。"
+                         "⛔ SPLIT=test 会被拒绝（规则第 5 条：不得用测试集统计量拟合参数）。"
+                         "与 --view-weight 互斥")
+    ap.add_argument("--select-by", choices=["auc"], default="auc",
+                    help="选 best.pt 的标准：auc=valid 原始 Study-AUC（唯一允许值）。"
+                         "原 view 选项已于 2026-10-31 移除：它按 test.csv 的 Study 级体位"
+                         "构成加权选 ckpt，违反规则第 5 条「测试集不得用于 checkpoint 选择"
+                         "或任何参数拟合」。需要看体位加权指标请离线跑 tools/view_shift.py，"
+                         "且该指标只可用于事后解释 gap，不得作为选优/调参依据")
     ap.add_argument("--cache", default=None,
                     help="预缩放缓存根（tools/make_cache.py 生成）")
     ap.add_argument("--pack", default=None,
@@ -399,6 +408,11 @@ def main():
         raise SystemExit("--mixup 与 --study-mil 互斥：混合后 batch 内的 Study 归属已不存在")
     if args.mixup > 0 and args.view_cond:
         raise SystemExit("--mixup 与 --view-cond 互斥：混合图的体位无定义")
+    if (args.view_match or "").lower() == "test":
+        raise SystemExit(
+            "⛔ --view-match test 被拒绝：按测试集体位构成重采样 = 把测试集统计量\n"
+            "   拟合进训练参数，违反规则第 5 条，严重档为「取消本届成绩并公示」。\n"
+            "   本地合规的替代：--view-match valid（或 train），或 tools/view_shift.py 做事后诊断。")
 
     seed_all(args.seed)
     from data import set_norm
@@ -438,6 +452,7 @@ def main():
         workers=args.workers, cache=args.cache, pack=args.pack,
         strong=args.strong_aug,
         view_weight=parse_view_weight(args.view_weight),
+        view_match=args.view_match,
         # 只要模型要用体位（条件化）或要预测体位（辅助损失），管线就得带上体位
         with_view=bool(args.view_cond or args.aux_view > 0),
         row_subsets=row_subsets, splits=splits)
@@ -457,12 +472,9 @@ def main():
               f"多图 Study {sum(1 for v in sampler.groups.values() if len(v)>1)} 个"
               f"（占 {sum(1 for v in sampler.groups.values() if len(v)>1)/len(sampler.groups)*100:.1f}%）")
 
-    vp_valid, tgt_view = None, None
-    if args.select_by == "view":
-        vp_valid = load_view_of_study(args.data_root, "valid")
-        tgt_view = view_dist(args.data_root, "test")
-        print("[选优] 按 test 体位构成加权："
-              + "  ".join(f"{k}:{v*100:.1f}%" for k, v in tgt_view.items()))
+    # valid 体位（合规）：用于每轮打印 AP/PA 分组 AUC —— 诊断不违规；
+    # test 体位构成（tgt_view）**永不加载**，见 --select-by 的说明。
+    vp_valid, tgt_view = load_view_of_study(args.data_root, "valid"), None
 
     use_tv_pretrained = args.pretrained and not args.init
     model = replace_head(build_model(args.model, use_tv_pretrained), args.model,

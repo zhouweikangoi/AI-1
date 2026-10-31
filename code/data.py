@@ -572,10 +572,91 @@ def _worker_init(_worker_id):
         pass
 
 
+def view_match_weights(data_root, sids, train_split="train", target_split="test",
+                       keep_na=True, verbose=True):
+    """按 target_split 的 **Study 级主导体位构成** 给每张训练图算采样权重。
+
+    与 `view_weight`（手工填 `{"AP": 1.6}`，由图级占比乘系数）的区别：
+    这里解的是「重采样后 Study 级构成 = test 的 Study 级构成」这个方程。
+
+    推导：设训练图中 Study s 有 n_s 张图。按图权重 w 重采样时，Study s 的出现
+    次数正比于 w_s·n_s，要让它正比于目标倍率 r[v_s] = target[v_s]/cur[v_s]，
+    需 w_s ∝ r[v_s]/n_s。Study 内每张图同权。
+
+    sids : 与训练集逐图对齐的 Study id 序列（取自 tr.rows）
+    返回 : (weights[np.float64], info[dict])
+
+    ⚠️ keep_na=True 时 NA 不动（权重 1.0）。test 的 NA 占 5.8%、train 3.4%，
+    差 2.4pp 影响很小，而 NA 的 Study 主导体位本身是缺失值，不值得为它放大采样。
+
+    ⛔ target_split="test" 会被直接拒绝：拿测试集的体位构成当采样权重，属于
+    规则第 5 条「不得用测试集估计...类 别先验」/「任何参数拟合」。允许的目标
+    只有本地的 train/valid。
+    """
+    if target_split == "test":
+        raise SystemExit(
+            "⛔ 禁止按 test 的体位构成重采样：这是把测试集统计量拟合进训练参数，\n"
+            "   违反参赛规则第 5 条（不得用测试集估计类别先验 / 任何参数拟合），\n"
+            "   严重档为「取消本届成绩并公示」。若目的是理解 gap，用 tools/view_shift.py\n"
+            "   做事后诊断，不要把结论回流到训练。")
+    tgt = pd.read_csv(f"{data_root}/{target_split}.csv",
+                      encoding="utf-8-sig", dtype=str)
+    trn = pd.read_csv(f"{data_root}/{train_split}.csv",
+                      encoding="utf-8-sig", dtype=str)
+
+    def study_share(df):
+        g = df.groupby("Study_id").ViewPosition.agg(list).map(dominant_view)
+        return g, g.value_counts(normalize=True).to_dict()
+
+    _, tgt_share = study_share(tgt)
+    tr_study_view, cur_share = study_share(trn)
+
+    # 训练集每个 Study 的图数（按 sids 实到张数算，不用 CSV 全量，兼容 --fold 子集）
+    n_img = {}
+    for s in sids:
+        n_img[s] = n_img.get(s, 0) + 1
+
+    ratio = {v: (tgt_share.get(v, 0.0) / cur_share[v])
+             for v in cur_share if cur_share[v] > 0}
+    w_each = {}
+    for s, n in n_img.items():
+        v = tr_study_view.get(s, "NA")
+        if keep_na and v == "NA":
+            r = 1.0
+        else:
+            r = ratio.get(v, 1.0)
+        w_each[s] = r / n
+
+    w = np.array([w_each[s] for s in sids], np.float64)
+    m = w.mean()
+    if m > 0:
+        w = w / m
+
+    info = {"cur_share": cur_share, "target_share": tgt_share, "ratio": ratio,
+            "n_img": n_img, "w_each": w_each}
+    if verbose:
+        print("[采样] 按 Study 构成对齐 " + target_split + "：")
+        print(f"  {'体位':<9}{'train':>8}{'test':>8}{'倍率':>8}{'Study数':>9}{'图数':>8}")
+        for v in sorted(cur_share, key=lambda x: -cur_share[x]):
+            ns = sum(1 for s in n_img if tr_study_view.get(s, "NA") == v)
+            print(f"  {v:<9}{cur_share[v]:>7.3f}{tgt_share.get(v,0):>8.3f}"
+                  f"{ratio.get(v,1.0):>8.3f}{ns:>9}{sum(n_img[s] for s in n_img if tr_study_view.get(s,'NA')==v):>8}")
+        # 期望重采样后的 Study 构成：Study s 被采次数 ∝ n_s·w_s ∝ r[v_s]
+        # （打印要按 n·w 加权，不能按 1/n 加权，否则会虚假放大单图 Study 占比）
+        tot = sum(n_img[s] * w_each[s] for s in w_each)
+        exp = {}
+        for s, ww in w_each.items():
+            v = tr_study_view.get(s, "NA")
+            exp[v] = exp.get(v, 0.0) + n_img[s] * ww / tot
+        print("  重采样后 Study 构成 ≈ " +
+              " ".join(f"{v}={exp[v]:.3f}" for v in sorted(exp, key=lambda x: -exp[x])))
+    return w, info
+
+
 def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   cache=None, splits=("train", "valid"), pack=None,
                   strong=False, view_weight=None, with_view=False,
-                  row_subsets=None):
+                  row_subsets=None, view_match=None):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
     pack 优先：给了 --pack 就走 memmap，速度差一个数量级（见 PackDataset 注释）。
@@ -605,7 +686,16 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   persistent_workers=workers > 0, pin_memory=True,
                   prefetch_factor=4 if workers > 0 else None,
                   worker_init_fn=_worker_init if workers > 0 else None)
-    if view_weight:
+    if view_match:
+        # 按目标 split 的 Study 构成重采样（与 view_weight 互斥，见 view_match_weights）
+        assert not view_weight, "view-match 与 view-weight 只能选一个"
+        w, _info = view_match_weights(data_root, [s for _, s, *_ in tr.rows],
+                                      train_split=splits[0], target_split=view_match)
+        sampler = torch.utils.data.WeightedRandomSampler(
+            torch.as_tensor(w), num_samples=len(tr), replacement=True)
+        tr_loader = torch.utils.data.DataLoader(tr, sampler=sampler,
+                                                drop_last=False, **common)
+    elif view_weight:
         df = pd.read_csv(f"{data_root}/{splits[0]}.csv",
                          encoding="utf-8-sig", dtype=str)
         vp = df.groupby("Study_id").ViewPosition.agg(
