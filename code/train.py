@@ -321,6 +321,11 @@ def main():
     ap.add_argument("--pos-weight-cap", type=float, default=10.0,
                     help="pos_weight 上限。v0 用 10 时类别 1/2（阳性率 2.8%%/4.3%%）"
                          "被压得过重，AUC 未获益；建议 3~5")
+
+    ap.add_argument("--pos-weight-values", default="",
+                    help="逐类 pos_weight，逗号分隔 10 个值，直接覆盖 auto+cap 的结果。"
+                         "用于逐类控制（例：idx3 放开到 12.2 而 idx0 仍压 5.0）。"
+                         "留空=原行为（auto + cap），不影响任何历史实验。")
     ap.add_argument("--dropout", type=float, default=0.2,
                     help="分类头 dropout。v1 在 320px/15 轮时第 5 轮就见顶、之后"
                          "loss 降而 AUC 掉（过拟合），v2 调到 0.35")
@@ -509,6 +514,14 @@ def main():
             neg = len(tr_ds.rows) - pos
         pw = np.clip(neg / np.maximum(pos, 1), 1.0, args.pos_weight_cap)
         print(f"[损失] pos_weight: {np.round(pw, 1).tolist()}")
+        # 逐类覆盖（2026-10-31）：标量 cap 只能整体缩放，无法做到"idx0 压回 5、idx3 放到 12"。
+        # 两台机器的 cap 实验合起来看，增益集中在 idx3、损失集中在 idx0，必须逐类给。
+        if args.pos_weight_values:
+            vals = [float(x) for x in args.pos_weight_values.split(",") if x.strip()]
+            if len(vals) != NUM_CLASSES:
+                raise ValueError(f"--pos-weight-values 需要 {NUM_CLASSES} 个值，收到 {len(vals)} 个")
+            pw = np.array(vals, dtype=np.float64)
+            print(f"[损失] 逐类覆盖 pos_weight: {np.round(pw, 1).tolist()}（cap={args.pos_weight_cap} 已失效）")
         pw_t = torch.tensor(pw, dtype=torch.float32, device=device)
     else:
         pw_t = None
