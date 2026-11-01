@@ -27,12 +27,23 @@ DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
 
 # ---- 解释器 ----
+# ⚠️ 判据必须是「能 import torch」，不能只判文件存在。
+#   以前的写法把系统 python 当兜底，在没有 torch 的机器上会走到一半才崩
+#   （队友机 2026-11-02 00:25 实测：ModuleNotFoundError: No module named 'torch'）。
+#   现在逐个候选试 import，全失败就硬报错并给出两种修法。
 PY="${PY:-}"
-if [ -z "$PY" ]; then
+if [ -n "$PY" ]; then
+  "$PY" -c "import torch" 2>/dev/null || {
+    echo "!!! 指定的 PY 无法 import torch: $PY"; echo "    修法：PY=<你的python> bash $0 $*"; exit 1; }
+else
   for c in "E:/python/project/zhoujingzhaopian/.venv/Scripts/python.exe" \
+           "D:/ncccu_env310/Scripts/python.exe" \
            "python" "python3"; do
-    if [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; then PY="$c"; break; fi
+    if { [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; } \
+       && "$c" -c "import torch" 2>/dev/null; then PY="$c"; break; fi
   done
+  [ -n "$PY" ] || { echo "!!! 找不到能 import torch 的解释器"
+    echo "    修法：PY=<你的python路径> bash $0"; exit 1; }
 fi
 echo "[PY] $PY"
 $PY -c "import torch;print('[torch]',torch.__version__,'cuda',torch.cuda.is_available())" || exit 1
@@ -53,6 +64,13 @@ grep -q "self.pad" code/data.py || {
 COMMON="--data-root data/raw/cxr_first --model convnext_tiny --epochs 10 \
 --warmup-epochs 1 --lr 2e-4 --weight-decay 1e-3 --pos-weight auto --pos-weight-cap 5.0 \
 --dropout 0.15 --select-by auc --ema --ema-decay 0.999 --save-last 2"
+
+# 320 段必须**不带 EMA**：主机 v36_cnxT_320_pad 的配方是 320/pack320/无EMA/seed42/pad
+# （queue6.sh:72-76），原来这里沿用 COMMON 带了 --ema，两边不是同一个配方，
+# 所谓"跨机核对"其实核对不了。2026-11-02 00:35 订正。
+COMMON320="--data-root data/raw/cxr_first --model convnext_tiny --epochs 10 \
+--warmup-epochs 1 --lr 2e-4 --weight-decay 1e-3 --pos-weight auto --pos-weight-cap 5.0 \
+--dropout 0.15 --select-by auc --save-last 2"
 
 run_one () {
   local TAG="$1"; shift
@@ -89,11 +107,14 @@ for s in 11 12 21 22 42; do
 done
 
 # ============================================================================
-# 第二段：320 + pad，3 个 seed（跨机核对主机的 v36_cnxT_320_pad，同配方 seed42）
+# 第二段：320 + pad，3 个 seed
+#   对照主机 v36_cnxT_320_pad（320/pack320/**无EMA**/seed42/pad，queue6.sh:72）
+#   → 只有 seed42 是严格配对；s11/s12 是多出来的 pad 成员（无 320 crop 基线，
+#     不能算配对，只作融合候选）
 #   约 35 分钟/个，3 个 ≈ 1h45m
 # ============================================================================
 for s in 11 12 42; do
-  run_one "v43_pad320_s$s" $COMMON --img-size 320 --batch-size 16 \
+  run_one "v43_pad320_s$s" $COMMON320 --img-size 320 --batch-size 16 \
     --pack data/pack320 --seed "$s" --pad-aug
 done
 
@@ -102,37 +123,4 @@ done
 # ============================================================================
 echo ""
 echo "=== 队列结束 $(date '+%m-%d %H:%M:%S') ==="
-$PY - <<'EOF'
-import json, os
-# 基线 = 她自己机器上已跑完的 crop 版（同 pack384 / 同配方 / 同 seed）
-BASE = {"11": ("s11", 0.7956), "12": ("s12", 0.8038),
-        "21": ("s21", 0.8033), "22": ("s22", 0.8049)}
-print("\n=== pad vs crop 配对（384）===")
-print(f"{'seed':>5}{'crop':>10}{'pad':>10}{'Δ':>9}")
-ds = []
-for s, (nm, b) in BASE.items():
-    m = f"runs/v42_pad384_s{s}/meta.json"
-    if not os.path.exists(m):
-        print(f"{s:>5}{b:>10.4f}{'---':>10}")
-        continue
-    j = json.load(open(m))
-    d = j["best_auc"] - b
-    ds.append(d)
-    print(f"{s:>5}{b:>10.4f}{j['best_auc']:>10.4f}{d:>+9.4f}")
-if ds:
-    import statistics as st
-    print(f"\n配对 Δ：均值 {st.mean(ds):+.4f}   sd {st.stdev(ds) if len(ds)>1 else float('nan'):.4f}"
-          f"   同向 {sum(1 for d in ds if d>0)}/{len(ds)}")
-    print("判读：≥3/4 同向且均值 ≥ +0.003 → 成立；否则不成立")
-
-print("\n=== 320 跨机核对（对照主机 v36 = ?）===")
-print(f"{'tag':<22}{'best_auc':>10}{'ep':>5}")
-for s in ("11", "12", "42"):
-    m = f"runs/v43_pad320_s{s}/meta.json"
-    if os.path.exists(m):
-        j = json.load(open(m))
-        print(f"v43_pad320_s{s:<12}{j['best_auc']:>10.4f}{j['best_epoch']:>5}")
-    else:
-        print(f"v43_pad320_s{s:<12}{'---':>10}")
-print("\nseed42 应与主机 v36_cnxT_320_pad 相差 ≤0.003（跨机噪声 0.0035，41 号）")
-EOF
+$PY tools/q7_summary.py --pad320
