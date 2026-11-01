@@ -58,8 +58,15 @@ EVAL = {
     "fuse_soup_s4":   [f"{R}/soup320_v7v32/best.pt", f"{R}/soup384_seed4/best.pt"],
 }
 
-CLASSES = ["Cardiomegaly", "Effusion", "Atelectasis", "Consolidation", "Lung_Opacity",
-           "Pneumothorax", "Edema", "Emphysema", "Fibrosis", "Pleural_Other"]
+# ⚠️ 2026-11-02 修正（队友在 c3fc407 抓出）：这里原来手写了一套类名，
+# 与 code/data.py 的 CLASS_NAMES **10 个全错位**（还凭空多了 Fibrosis / Emphysema /
+# Pleural_Other 三个本赛题不存在的类）。后果：`50` §5 的逐类表整体错位，
+# "Emphysema 被标签锁死 0.718" 实际那一列是 idx7 = LungOpacity。
+# 修法：类名只有一个来源，绝不手写第二份。
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "code"))
+from data import CLASS_NAMES as CLASSES  # noqa: E402
 
 
 def study_auc(npz_path):

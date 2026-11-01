@@ -46,9 +46,14 @@ OUT = ROOT / "runs" / "aug_probe.json"
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
-CLASS_NAMES = ["Atelectasis", "Pneumothorax", "Consolidation", "Pneumonia",
-               "Edema", "Emphysema", "Effusion", "Cardiomegaly",
-               "EnlargedCM", "NoFinding"]
+# ⚠️ 2026-11-02 修正：原来手写的这套只有 5/10 个位置对（idx 0/5/6/7/8 全错）。
+# 后果：`47` §1/§3 里 "Emphysema −0.043 / 最坏 −0.081" 那两列实际是 idx5 = **Cardiomegaly**，
+# 而当年被当作"Cardiomegaly 最稳"的那一列是 idx7 = LungOpacity —— 结论正好反了。
+# 修法：类名只有一个来源。
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "code"))
+from data import CLASS_NAMES  # noqa: E402
 
 
 # ---------- 变体 ----------
