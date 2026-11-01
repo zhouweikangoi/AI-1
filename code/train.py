@@ -337,6 +337,12 @@ def main():
                          "s×s 画布。用途是修「训练裁 85~100%%（等于放大 0~8%%）、推理不裁」"
                          "这个一致性缺陷——实测 v7 在 crop_85 下掉 0.0086，说明它学到的是"
                          "局部放大先验而非裁剪不变性（47 号 §3）。与 --strong-aug 互斥。")
+    ap.add_argument("--crop-lo", type=float, default=None, metavar="F",
+                    help="训练随机裁剪的面积下限（0~1），默认 0.85（--strong-aug 时 0.75）。"
+                         "对应放大倍数 1/sqrt(F)：0.85→1.00~1.085、0.75→1.00~1.155、"
+                         "0.70→1.00~1.195。2026-11-02 新增：pad(=不放大) 320 −0.0114 / "
+                         "384 −0.0048，而 crop 0.85 更好 → 上限随放大上升，故把放大强度"
+                         "做成可调单因子（台账 §59）。与 --pad-aug 互斥。")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--view-weight", default=None,
                     help="按体位过采样，如 \"AP=1.5\"（可逗号多组）。实测 valid 上 "
@@ -450,6 +456,14 @@ def main():
             raise SystemExit("--pad-aug 需要 --pack（XrayDataset 分支未实现 pad 增强）")
         if args.strong_aug:
             raise SystemExit("--pad-aug 与 --strong-aug 互斥（前者取代裁剪，不是叠加）")
+        if args.crop_lo is not None:
+            raise SystemExit("--crop-lo 与 --pad-aug 互斥（pad 不裁剪，裁剪下限无意义）")
+    # ⚠️ 这一段必须在 if args.pad_aug 之外 —— 否则不用 pad 时校验永不触发
+    if args.crop_lo is not None:
+        if not (0.30 <= args.crop_lo <= 1.0):
+            raise SystemExit("--crop-lo 必须在 0.30~1.0 之间（实测合理区间）")
+        if args.strong_aug:
+            raise SystemExit("--crop-lo 与 --strong-aug 互斥（后者已固定 0.75，会覆盖本参数）")
     if args.fold:
         _z = np.load(args.fold)
         row_subsets = (_z["train_rows"], _z["valid_rows"])
@@ -462,7 +476,7 @@ def main():
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
         workers=args.workers, cache=args.cache, pack=args.pack,
-        strong=args.strong_aug, pad=args.pad_aug,
+        strong=args.strong_aug, pad=args.pad_aug, crop_lo=args.crop_lo,
         view_weight=parse_view_weight(args.view_weight),
         view_match=args.view_match,
         # 只要模型要用体位（条件化）或要预测体位（辅助损失），管线就得带上体位

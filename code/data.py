@@ -374,7 +374,7 @@ class FastAug:
     """
 
     def __init__(self, size: int, src_size: int = 320, train: bool = True,
-                 strong: bool = False, pad: bool = False):
+                 strong: bool = False, pad: bool = False, crop_lo=None):
         self.size = size
         self.src = src_size
         self.train = train
@@ -385,13 +385,15 @@ class FastAug:
         #   依据：v1（320px/15 轮/弱增强）第 5 轮见顶后 loss 继续降而 AUC 掉，
         #   是过拟合而非欠拟合，需要的是正则而非更多轮数。
         # pad 模式（2026-11-01 新增，见 47 号 §3）：**不裁**，整图缩到 88~100%
-        #   随机贴到 s×s 画布上。动机是修一个真实的一致性缺陷：
-        #   原来的 crop 让训练样本**放大 1.00~1.08 倍**，而推理是整图（不放大），
-        #   于是推理点落在训练分布的边界外侧。实测 v7 在 crop_85（放大 1.18）
-        #   下掉 0.0086，说明它学到的是"局部放大"先验而非裁剪不变性。
-        #   pad 把推理点（zoom=1.0）挪到训练分布内部，代价是失去裁剪的平移不变性
-        #   ——平移由画布内的随机落点补回，只是幅度小。
-        self.crop_lo = 0.75 if strong else 0.85
+        #   随机贴到 s×s 画布上。
+        #   ❌ 2026-11-02 02:10 判死（台账 §59）：320 −0.0114、384 −0.0048。
+        #   逐轮曲线显示 pad 在 ep1 反而领先 +0.009，但 ep5 后被 crop 反超 ——
+        #   不是"修好了一致性缺陷"，而是**删掉了一个真在起作用的正则项**。
+        #   结论：随机放大（zoom-in）提高上限，pad 降低上限。默认不开。
+        # crop_lo（2026-11-02 新增）：把裁剪下限做成可调单因子。
+        #   遗留数据：pad(=不放大) < crop 0.85(=放大 1.00~1.08) → 上限随放大单调上升？
+        #   这条梯度正是要验证的，故给 --crop-lo 而非再写一个布尔开关。
+        self.crop_lo = crop_lo if crop_lo is not None else (0.75 if strong else 0.85)
         self.jitter = 0.2 if strong else 0.1
         self.pad_lo = 0.88
 
@@ -452,6 +454,7 @@ class PackDataset(torch.utils.data.Dataset):
 
     def __init__(self, pack_root, split="train", size: int = 224, train: bool = True,
                  strong: bool = False, pad: bool = False, data_root=None,
+                 crop_lo=None,
                  with_view: bool = False, row_subset=None):
         """row_subset : 行号数组，配合交叉验证用。
 
@@ -485,7 +488,7 @@ class PackDataset(torch.utils.data.Dataset):
         self.subj_of = dict(zip(idx.Study_id, idx.Subject_id))
         self.study_ids = list(dict.fromkeys(idx.Study_id))
         self.transform = FastAug(size, src_size=self.arr.shape[1], train=train,
-                                 strong=strong, pad=pad)
+                                 strong=strong, pad=pad, crop_lo=crop_lo)
 
         # 体位：pack 索引里只有 Subject/Study/标签，没有 ViewPosition，所以回原始 csv 取。
         # 两者必须严格同序（pack_npy.py 就是按 csv 原序遍历写盘的），这里断言一次，
@@ -680,7 +683,7 @@ def view_match_weights(data_root, sids, train_split="train", target_split="test"
 def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   cache=None, splits=("train", "valid"), pack=None,
                   strong=False, pad=False, view_weight=None, with_view=False,
-                  row_subsets=None, view_match=None):
+                  row_subsets=None, view_match=None, crop_lo=None):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
     pack 优先：给了 --pack 就走 memmap，速度差一个数量级（见 PackDataset 注释）。
@@ -697,7 +700,7 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
         tr_sub, va_sub = row_subsets if row_subsets else (None, None)
         tr = PackDataset(pack, splits[0], size, train=True, strong=strong,
                          pad=pad, data_root=data_root, with_view=with_view,
-                         row_subset=tr_sub)
+                         row_subset=tr_sub, crop_lo=crop_lo)
         va = PackDataset(pack, splits[1], size, train=False,
                          data_root=data_root, with_view=with_view,
                          row_subset=va_sub)
