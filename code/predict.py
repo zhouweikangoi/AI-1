@@ -106,6 +106,13 @@ def load_models(spec, device=None, amp: bool = True):
     else:
         ckpts = None
     if ckpts is None and not p.exists():
+        # 具体到某个 .pt 文件时**必须硬失败**，不许回退：
+        # 回退会静默换成 runs/best 里的模型，本地缓存就此被污染。
+        # 2026-11-01 踩过：v31_384ema_s22/best.pt 因训练被中断而缺失，
+        # 缓存里被塞进 runs/best 的 b0+cnx 融合，还被算成"s22 单模 0.8082"混进融合排名。
+        if str(spec).endswith(".pt"):
+            raise FileNotFoundError(
+                f"权重文件不存在：{spec}（拒绝回退到 model/ 或 runs/best —— 那会产生错误缓存）")
         # 官方复测时可能按打包结构运行（cost.py 与 model/ 同级），
         # 也可能是开发结构（runs/best/）。给一个明确的候选链，避免"文件找不到"
         # 导致复测直接失败；命中哪个都会打印出来，不会静默。

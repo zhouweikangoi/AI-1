@@ -5,6 +5,9 @@ data/
 # ===== 训练产物（权重文件不入库，只保留 meta.json 作为实验记录）=====
 runs/**/*.pt
 runs/**/*.pth
+
+# 中断的训练 run（只有部分轮次，权重不可用于推理/缓存）
+runs/*_aborted_*/
 runs/**/*.onnx
 *.pt
 *.pth
