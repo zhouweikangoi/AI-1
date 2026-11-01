@@ -1,0 +1,64 @@
+{
+ "base_auc": 0.804269830122305,
+ "n_study": 859,
+ "n_patient": 228,
+ "single_point_sd_study": 0.00970885418554155,
+ "single_point_sd_patient": 0.019342383714080095,
+ "design_effect": 3.9690268050729998,
+ "effective_n": 216.4258500098996,
+ "ci95_halfwidth": 0.037911072079596986,
+ "pairs": [
+  {
+   "tag": "v22_v7seed1",
+   "name": "纯种子 42→1",
+   "delta": 0.0020551125124902425,
+   "paired_sd": 0.004567049225082774,
+   "threshold_2sd": 0.009134098450165547,
+   "resolvable": false
+  },
+  {
+   "tag": "v25b_320_ema",
+   "name": "320 加 EMA",
+   "delta": 0.0026631997769781535,
+   "paired_sd": 0.004295432222258251,
+   "threshold_2sd": 0.008590864444516502,
+   "resolvable": false
+  },
+  {
+   "tag": "v10_cnxT_384_ema",
+   "name": "384 加 EMA",
+   "delta": 0.00247866540941466,
+   "paired_sd": 0.0063879971774654055,
+   "threshold_2sd": 0.012775994354930811,
+   "resolvable": false
+  },
+  {
+   "tag": "v24_cnxT_384",
+   "name": "升到 384",
+   "delta": 0.01298436875566733,
+   "paired_sd": 0.00608063222623417,
+   "threshold_2sd": 0.01216126445246834,
+   "resolvable": true
+  }
+ ],
+ "split_density": {
+  "train": {
+   "study": 18513,
+   "patient": 11055,
+   "study_per_patient": 1.67,
+   "single_study_share": 0.6808
+  },
+  "valid": {
+   "study": 859,
+   "patient": 228,
+   "study_per_patient": 3.77,
+   "single_study_share": 0.5219
+  },
+  "test": {
+   "study": 1414,
+   "patient": 136,
+   "study_per_patient": 10.4,
+   "single_study_share": 0.0809
+  }
+ }
+}
