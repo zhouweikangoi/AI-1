@@ -238,7 +238,7 @@ def predict_file_ens(models, device, path, size: int, amp: bool = True, vps=None
 
 @torch.inference_mode()
 def run_inference(ckpt, data_root, out="submission.csv", split="test",
-                  amp=True, limit=None):
+                  amp=True, limit=None, sizes_override=None):
     """目录级推理 → submission.csv（**唯一通路版**）
 
     为什么不再走 DataLoader / PackDataset / 预缩放缓存
@@ -267,6 +267,18 @@ def run_inference(ckpt, data_root, out="submission.csv", split="test",
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     models, sizes, metas, device = load_models(ckpt, device, amp=amp)
+    if sizes_override:
+        # 只改**推理**尺寸，不改权重（FixRes 式外推）。2026-11-02 实测：
+        # v31（训练 384）在 320/384/448/512 上的 valid macro 是
+        # 0.7990 / 0.8043 / **0.8050** / 0.7999 —— 448 是峰不是趋势。
+        # 默认 None 时行为与改动前逐位一致（这条不能破）。
+        want = [int(x) for x in str(sizes_override).replace(",", " ").split()]
+        if len(want) == 1:
+            want = want * len(models)
+        if len(want) != len(models):
+            raise SystemExit(f"--sizes 给了 {len(want)} 个，但模型有 {len(models)} 个")
+        print(f"[覆盖] 推理尺寸 {sizes} → {want}（权重不变，属 FixRes 外推）")
+        sizes = want
     size = max(sizes)
     use_amp = amp and device.type == "cuda"
 
@@ -354,13 +366,16 @@ def main():
     ap.add_argument("--out", default="submission.csv")
     ap.add_argument("--limit", type=int, default=None,
                     help="只跑前 N 张（冒烟测试），默认全量")
+    ap.add_argument("--sizes", default=None,
+                    help="覆盖推理尺寸，如 '320,448'（按模型顺序）。只改输入尺寸不改权重。"
+                         "⚠️ 必须与 cost.py 的 --sizes 完全一致，否则一致性核验会失败")
     ap.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True,
                     help="fp16 推理（A6 申报精度；--no-amp 用 fp32）。"
                          "⚠️ 必须与 cost.py 的 --precision 一致，否则概率漂移会"
                          "触发一致性核验失败")
     args = ap.parse_args()
     run_inference(args.ckpt, args.data_root, args.out, split=args.split,
-                  amp=args.amp, limit=args.limit)
+                  amp=args.amp, limit=args.limit, sizes_override=args.sizes)
 
 
 if __name__ == "__main__":

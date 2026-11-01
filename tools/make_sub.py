@@ -60,6 +60,10 @@ def main():
     ap.add_argument("members", nargs="+", help="runs/ 下的 tag，2~3 个")
     ap.add_argument("--tag", default=None, help="输出文件编号，如 13 → submission_13_<成员>.csv")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--sizes", default=None,
+                    help="覆盖推理尺寸，如 '320,448'（按成员顺序）。只改输入尺寸不改权重。"
+                         "2026-11-02：v31 训练 384 → 推理 448 在 valid 上 0.8050 > 0.8043，"
+                         "且是四点定出的**单峰**（512 掉回 0.7999），不是两点外推")
     a = ap.parse_args()
 
     if not (2 <= len(a.members) <= 3):
@@ -77,6 +81,16 @@ def main():
         sizes.append(int(i["img_size"]))
         print(f"  {i['tag']:<24} {i['model']:<16} {i['img_size']:>4}px  "
               f"pack={i['pack']}  ema={i['ema']}  best={i['best_auc']:.4f}@ep{i['best_epoch']}")
+    if a.sizes:
+        want = [int(x) for x in str(a.sizes).replace(",", " ").split()]
+        if len(want) == 1:
+            want = want * len(infos)
+        if len(want) != len(infos):
+            raise SystemExit(f"!!! --sizes 给了 {len(want)} 个，但成员有 {len(infos)} 个")
+        print(f"  推理尺寸 {sizes} → {want}（--sizes 覆盖，权重不变）")
+        if max(want) > max(sizes):
+            print(f"  ⚠️ 解码尺寸抬到 {max(want)}，延迟会涨，必须看 cost.py 的实测 ms")
+        sizes = want
     print(f"  推理尺寸序列 = {sizes}（解码按 max={max(sizes)} 一次）")
 
     # 本地分的预期值：能从缓存算就报出来，不能就明确说"未测"
@@ -100,9 +114,10 @@ def main():
         print("  [dry-run] 跳过推理与核验")
         return
 
+    size_arg = ["--sizes", ",".join(str(x) for x in sizes)] if a.sizes else []
     cmd1 = [PY, "-u", str(ROOT / "code/predict.py"), "--ckpt", ck_spec,
             "--data-root", str(ROOT / "data/raw/cxr_first"), "--split", "test",
-            "--out", str(out), "--amp"]
+            "--out", str(out), "--amp"] + size_arg
     print("  [1/3] 生成…")
     subprocess.run(cmd1, cwd=ROOT, check=True)
 
@@ -110,7 +125,8 @@ def main():
     subprocess.run([PY, "-u", str(ROOT / "code/cost.py"), str(out),
                     str(ROOT / "data/cost_samples/pictures_100"),
                     str(ROOT / "data/cost_samples/pictures_5"),
-                    "--ckpt", ck_spec, "--precision", "fp16"], cwd=ROOT, check=True)
+                    "--ckpt", ck_spec, "--precision", "fp16"] + size_arg,
+                   cwd=ROOT, check=True)
 
     print("  [3/3] 文件体检…")
     import pandas as pd
