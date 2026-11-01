@@ -374,20 +374,39 @@ class FastAug:
     """
 
     def __init__(self, size: int, src_size: int = 320, train: bool = True,
-                 strong: bool = False):
+                 strong: bool = False, pad: bool = False):
         self.size = size
         self.src = src_size
         self.train = train
         self.strong = strong
+        self.pad = pad
         # 常规：裁 85~100%、对比度/亮度 ±10%
         # 强增强（strong）：裁 75~100%、旋转 ±8°、随机擦除 15%、对比度/亮度 ±20%
         #   依据：v1（320px/15 轮/弱增强）第 5 轮见顶后 loss 继续降而 AUC 掉，
         #   是过拟合而非欠拟合，需要的是正则而非更多轮数。
+        # pad 模式（2026-11-01 新增，见 47 号 §3）：**不裁**，整图缩到 88~100%
+        #   随机贴到 s×s 画布上。动机是修一个真实的一致性缺陷：
+        #   原来的 crop 让训练样本**放大 1.00~1.08 倍**，而推理是整图（不放大），
+        #   于是推理点落在训练分布的边界外侧。实测 v7 在 crop_85（放大 1.18）
+        #   下掉 0.0086，说明它学到的是"局部放大"先验而非裁剪不变性。
+        #   pad 把推理点（zoom=1.0）挪到训练分布内部，代价是失去裁剪的平移不变性
+        #   ——平移由画布内的随机落点补回，只是幅度小。
         self.crop_lo = 0.75 if strong else 0.85
         self.jitter = 0.2 if strong else 0.1
+        self.pad_lo = 0.88
 
     def __call__(self, im: np.ndarray) -> torch.Tensor:
         s = self.size
+        if self.train and self.pad:
+            # 整图 → 缩小到 tw×tw → 随机贴到 s×s 黑画布（胸片四周本就是黑的，物理合理）
+            tw = int(round(s * np.random.uniform(self.pad_lo, 1.0)))
+            tw = max(8, min(tw, s))
+            small = cv2.resize(im, (tw, tw), interpolation=cv2.INTER_LINEAR)
+            out = np.zeros((s, s, 3), np.uint8)
+            dy = np.random.randint(0, s - tw + 1)
+            dx = np.random.randint(0, s - tw + 1)
+            out[dy:dy + tw, dx:dx + tw] = small
+            return self._post(out)
         if self.train:
             side = int(round(self.src * np.sqrt(np.random.uniform(self.crop_lo, 1.0))))
             side = max(1, min(side, self.src))
@@ -395,6 +414,11 @@ class FastAug:
             x0 = np.random.randint(0, self.src - side + 1)
             im = im[y0:y0 + side, x0:x0 + side]
         out = cv2.resize(im, (s, s), interpolation=cv2.INTER_LINEAR)
+        return self._post(out)
+
+    def _post(self, out: np.ndarray) -> torch.Tensor:
+        """几何定稿之后的共用尾部：旋转(strong) → 翻转 → 强度 LUT → 擦除(strong) → 归一化"""
+        s = self.size
         if self.train:
             if self.strong and np.random.random() < 0.5:
                 ang = np.random.uniform(-8.0, 8.0)
@@ -427,8 +451,8 @@ class PackDataset(torch.utils.data.Dataset):
     """
 
     def __init__(self, pack_root, split="train", size: int = 224, train: bool = True,
-                 strong: bool = False, data_root=None, with_view: bool = False,
-                 row_subset=None):
+                 strong: bool = False, pad: bool = False, data_root=None,
+                 with_view: bool = False, row_subset=None):
         """row_subset : 行号数组，配合交叉验证用。
 
         只影响"哪些行参与"，npz/memmap 仍是全量（8.7GB 不能为每个 fold 复制一份）。
@@ -461,7 +485,7 @@ class PackDataset(torch.utils.data.Dataset):
         self.subj_of = dict(zip(idx.Study_id, idx.Subject_id))
         self.study_ids = list(dict.fromkeys(idx.Study_id))
         self.transform = FastAug(size, src_size=self.arr.shape[1], train=train,
-                                 strong=strong)
+                                 strong=strong, pad=pad)
 
         # 体位：pack 索引里只有 Subject/Study/标签，没有 ViewPosition，所以回原始 csv 取。
         # 两者必须严格同序（pack_npy.py 就是按 csv 原序遍历写盘的），这里断言一次，
@@ -655,7 +679,7 @@ def view_match_weights(data_root, sids, train_split="train", target_split="test"
 
 def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   cache=None, splits=("train", "valid"), pack=None,
-                  strong=False, view_weight=None, with_view=False,
+                  strong=False, pad=False, view_weight=None, with_view=False,
                   row_subsets=None, view_match=None):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
@@ -672,7 +696,7 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
     if pack:
         tr_sub, va_sub = row_subsets if row_subsets else (None, None)
         tr = PackDataset(pack, splits[0], size, train=True, strong=strong,
-                         data_root=data_root, with_view=with_view,
+                         pad=pad, data_root=data_root, with_view=with_view,
                          row_subset=tr_sub)
         va = PackDataset(pack, splits[1], size, train=False,
                          data_root=data_root, with_view=with_view,

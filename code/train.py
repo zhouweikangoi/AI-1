@@ -332,6 +332,11 @@ def main():
     ap.add_argument("--strong-aug", action="store_true",
                     help="强增强：裁 75~100%%、旋转 ±8°、随机擦除 15%%、"
                          "对比度/亮度 ±20%%（v1 过拟合后启用）")
+    ap.add_argument("--pad-aug", action="store_true",
+                    help="pad 增强（2026-11-01）：**不裁**，整图缩到 88~100%% 后随机贴到 "
+                         "s×s 画布。用途是修「训练裁 85~100%%（等于放大 0~8%%）、推理不裁」"
+                         "这个一致性缺陷——实测 v7 在 crop_85 下掉 0.0086，说明它学到的是"
+                         "局部放大先验而非裁剪不变性（47 号 §3）。与 --strong-aug 互斥。")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--view-weight", default=None,
                     help="按体位过采样，如 \"AP=1.5\"（可逗号多组）。实测 valid 上 "
@@ -438,6 +443,13 @@ def main():
     # 动机（2026-10-29）：valid 只有 434 个有效观测（患者内 ICC=0.154 折算），
     # 配对分辨力 0.0052；train 有 15351 个，5-fold OOF 能把分辨力压到 ~0.001。
     row_subsets, splits = None, ("train", "valid")
+    if args.pad_aug:
+        # pad 增强只在 pack 路径实现（XrayDataset 走 PIL 管线，未接 pad）。
+        # 静默失效是"静默 bug"类坑，宁可硬报错。
+        if not args.pack:
+            raise SystemExit("--pad-aug 需要 --pack（XrayDataset 分支未实现 pad 增强）")
+        if args.strong_aug:
+            raise SystemExit("--pad-aug 与 --strong-aug 互斥（前者取代裁剪，不是叠加）")
     if args.fold:
         _z = np.load(args.fold)
         row_subsets = (_z["train_rows"], _z["valid_rows"])
@@ -450,7 +462,7 @@ def main():
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
         workers=args.workers, cache=args.cache, pack=args.pack,
-        strong=args.strong_aug,
+        strong=args.strong_aug, pad=args.pad_aug,
         view_weight=parse_view_weight(args.view_weight),
         view_match=args.view_match,
         # 只要模型要用体位（条件化）或要预测体位（辅助损失），管线就得带上体位
