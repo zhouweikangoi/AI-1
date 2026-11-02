@@ -38,10 +38,18 @@ PY = sys.executable
 
 
 def member_info(tag):
-    d = ROOT / "runs" / tag
-    ck, mt = d / "best.pt", d / "meta.json"
+    """tag 支持 `名字@ep06` 形式显式指定轮次。
+
+    为什么需要：queue12（train+valid）在受污染的留出片上 best@ep5，但协议
+    （`51`/queue12 注释）要求**定死 ep06、不做峰值选择**——峰值选择在污染
+    评估集上等于用假分数挑权重。默认仍走 best.pt，其余 tag 行为不变。
+    """
+    base, _, ep = tag.partition("@")
+    d = ROOT / "runs" / base
+    ck = d / (f"{ep}.pt" if ep else "best.pt")
+    mt = d / "meta.json"
     if not ck.is_file() or not mt.is_file():
-        raise SystemExit(f"!!! {tag} 缺 best.pt 或 meta.json —— 不是可用的训练产物")
+        raise SystemExit(f"!!! {tag} 缺 {ck.name} 或 meta.json —— 不是可用的训练产物")
     m = json.loads(mt.read_text("utf-8"))
     a = m.get("args", {})
     return {
