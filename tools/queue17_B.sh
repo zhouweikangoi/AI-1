@@ -23,8 +23,16 @@
 #   · 不要跑 TTA（台账 §45：融合后零收益）
 set -u
 cd "$(dirname "$0")/.." || exit 1
-PY="E:/python/project/zhoujingzhaopian/.venv/Scripts/python.exe"
-[ -x "$PY" ] || { echo "!!! 找不到解释器 $PY"; exit 1; }
+# 解释器：环境变量优先 → 队长机路径 → PATH 里的 python（两台机器都能直接用）
+# ⚠️ 2026-11-02 22:40 修：原版硬写队长机路径且直接 exit，队员 B 那台必挂
+if [ -n "${PY:-}" ] && [ -x "${PY}" ]; then :
+elif [ -x "E:/python/project/zhoujingzhaopian/.venv/Scripts/python.exe" ]; then
+  PY="E:/python/project/zhoujingzhaopian/.venv/Scripts/python.exe"
+elif command -v python >/dev/null 2>&1; then PY="$(command -v python)"
+elif command -v python3 >/dev/null 2>&1; then PY="$(command -v python3)"
+else echo "!!! 找不到解释器：请用 PY=/path/to/python bash tools/queue17_B.sh 指定"; exit 1
+fi
+echo "解释器：$PY"
 OUT="runs/night17B.md"
 : > "$OUT"
 note() { echo "$*" | tee -a "$OUT"; }
@@ -72,8 +80,8 @@ note ""
 note "目标：只查**错位**（成员名/尺寸/EMA/权重是否存在），不重算分数。"
 note ""
 "$PY" - <<'PYEOF' 2>&1 | tee -a runs/night17B.md
-import json, os, re, glob
-# 日历（`58` §3 / `59` §3）：day → [(member, size)]
+import json, os
+# 日历（`58` §3 / `59` §3）：day → [(member, 推理尺寸, 训练尺寸期望)]
 CAL = {
  "11/3 D1":  [("v7_cnxT_320_light",320),("v31_384ema_auc",448)],
  "11/4 D12": [("v13_cnxT_320_in12k",320),("v31_384ema_s22",384)],
@@ -85,28 +93,60 @@ CAL = {
  "11/10 D8": [("v22_v7seed1",320),("v31_384ema_auc",448)],
  "11/11 D10":[("v7_cnxT_320_light",320),("v24_cnxT_384",384)],
 }
-print("| 日 | 成员 | 训练尺寸 | 推理尺寸 | 权重 | meta 存在 |")
+
+# 三态判据（`62` §4 建议）：本机 / Release 可取 / 对方机 —— "本机没有"不等于"缺"
+REL = {
+ "weights-20261030":   ["v7_cnxT_320_light","v10_cnxT_384_ema","v13_cnxT_320_in12k"],
+ "weights-b-20261102": ["v40_384ema_s11","v40_384ema_s12","v40_384ema_s21","v40_384ema_s22",
+                        "v60_B_effb0_384","v64_B_effb0_bs32"],
+ "weights-a-20261102": ["v31_384ema_auc","v31_384ema_s22","v24_cnxT_384","v22_v7seed1"],
+}
+WHERE = {t: r for r, ts in REL.items() for t in ts}
+
+def where(tag, local):
+    if local: return "**本机**"
+    if tag in WHERE: return WHERE[tag].replace("weights-", "")
+    return "⚠️无处可取"
+
+print("| 日 | 成员 | 训练尺寸 | 推理尺寸 | 尺寸校验 | 权重可得 |")
 print("|---|---|---:|---:|---|---|")
 bad = []
 for day, mem in CAL.items():
     for tag, sz in mem:
         mp = f"runs/{tag}/meta.json"
         if not os.path.exists(mp):
-            print(f"| {day} | `{tag}` | ? | {sz} | ✗ | ✗ |"); bad.append((day,tag,"缺 meta")); continue
-        j = json.load(open(mp)); a = j.get("args", {})
-        w = os.path.exists(f"runs/{tag}/best.pt")
+            print(f"| {day} | `{tag}` | ? | {sz} | — | ✗ 缺 meta |")
+            bad.append((day, tag, "缺 meta（幽灵成员）")); continue
+        a = json.load(open(mp)).get("args", {})
         ts = a.get("img_size")
-        flag = ""
-        if ts and sz < int(ts): flag = " ⚠️推理<训练"
-        print(f"| {day} | `{tag}` | {ts} | {sz}{flag} | {'✅' if w else '✗'} | ✅ |")
-        if not w: bad.append((day,tag,"缺 best.pt"))
+        local = os.path.exists(f"runs/{tag}/best.pt")
+        # 尺寸校验：推理 < 训练 才是错；推理 > 训练 是 FixRes 外推，合规（`51` §4）
+        if ts and sz < int(ts):
+            chk = f"⚠️ 推理<训练({ts})"
+            bad.append((day, tag, f"推理 {sz} < 训练 {ts}"))
+        elif ts and sz > int(ts):
+            chk = f"FixRes +{sz-int(ts)}"
+        else:
+            chk = "✅ 一致"
+        print(f"| {day} | `{tag}` | {ts} | {sz} | {chk} | {where(tag, local)} |")
+
 print()
-print("问题清单：")
-if not bad: print("- 无（本机全部就绪）")
-for d,t,r in bad: print(f"- {d} `{t}` → {r}")
+print("### 结论")
+if not bad:
+    print("- **无错位**：8 个成员 meta 全在、无一处推理<训练、无幽灵成员。")
+else:
+    print(f"- ⚠️ **{len(bad)} 项需处理**：")
+    for d, t, r in bad: print(f"  - {d} `{t}` → {r}")
+
+# 每条候选是否至少有一台机器能凑齐
 print()
-print("说明：本机没有的权重（v7/v13/v31/v10/v22/v24）属正常——那些在队长机器上。")
-print("队长侧预生成的 csv 会在仓库根目录，文件名 `submission_D*.csv`；你只需核**成员与尺寸**对不对。")
+print("### 每候选的可构建性")
+for day, mem in CAL.items():
+    ok = all(os.path.exists(f"runs/{t}/best.pt") or t in WHERE for t, _ in mem)
+    mine_only = all(not os.path.exists(f"runs/{t}/best.pt") for t, _ in mem)
+    print(f"- {day}: {'✅ 至少一台能构建' if ok else '❌ 两台都凑不齐'}")
+print()
+print("> 本机缺权重属正常（在另一台机器上）。真问题是\"某成员两台都没有\"。")
 PYEOF
 
 note ""

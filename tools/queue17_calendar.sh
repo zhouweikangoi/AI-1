@@ -23,8 +23,15 @@
 #     ${WEIGHTS_S12} 指向该权重时会自动纳入
 set -u
 cd "$(dirname "$0")/.." || exit 1
-PY="E:/python/project/zhoujingzhaopian/.venv/Scripts/python.exe"
-[ -x "$PY" ] || { echo "!!! 找不到解释器 $PY"; exit 1; }
+# 解释器：环境变量优先 → 队长机路径 → PATH 里的 python（两台机器都能直接用）
+if [ -n "${PY:-}" ] && [ -x "${PY}" ]; then :
+elif [ -x "E:/python/project/zhoujingzhaopian/.venv/Scripts/python.exe" ]; then
+  PY="E:/python/project/zhoujingzhaopian/.venv/Scripts/python.exe"
+elif command -v python >/dev/null 2>&1; then PY="$(command -v python)"
+elif command -v python3 >/dev/null 2>&1; then PY="$(command -v python3)"
+else echo "!!! 找不到解释器：请用 PY=/path/to/python bash tools/queue17_calendar.sh"; exit 1
+fi
+echo "解释器：$PY"
 
 MAN="runs/calendar_build.md"
 WEIGHTS_S12="${WEIGHTS_S12:-}"
