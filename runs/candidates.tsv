@@ -1,0 +1,10 @@
+﻿date	cand	sizes	members	label	file
+11/3	D4a_fix	320,384,448	v7_cnxT_320_light::v7_cnxT_320_light v31_384ema_s22::v31_384ema_s22 v31_384ema_auc::fixres_v31_448	0.8121	submission_D4a_fix_v7_v31s22_v31auc.csv
+11/4	D4b_fix	320,384,512	v7_cnxT_320_light::v7_cnxT_320_light v31_384ema_s22::v31_384ema_s22 v31_384ema_auc::fixres_v31_512	0.8123	submission_D4b_fix_v7_v31s22_v31auc.csv
+11/5	D4c	320,384,448	v7_cnxT_320_light::v7_cnxT_320_light v40_384ema_s21::v40_384ema_s21 v31_384ema_auc::fixres_v31_448	0.8118	submission_D4c_v7_v40_v31.csv
+11/6	D4d	320,320,448	v7_cnxT_320_light::v7_cnxT_320_light v13_cnxT_320_in12k::v13_cnxT_320_in12k v31_384ema_auc::fixres_v31_448	0.8117	submission_D4d_v7_v13_v31.csv
+11/7	D4e	320,320,448	v7_cnxT_320_light::v7_cnxT_320_light v22_v7seed1::v22_v7seed1 v31_384ema_auc::fixres_v31_448	0.8115	submission_D4e_v7_v22_v31.csv
+11/8	D4f	320,320,512	v7_cnxT_320_light::v7_cnxT_320_light v13_cnxT_320_in12k::v13_cnxT_320_in12k v31_384ema_auc::fixres_v31_512	0.8119	submission_D4f_v7_v13_v31.csv
+11/9	D4g	320,320,512	v7_cnxT_320_light::v7_cnxT_320_light v22_v7seed1::v22_v7seed1 v31_384ema_auc::fixres_v31_512	0.8114	submission_D4g_v7_v22_v31.csv
+11/10	D4h	320,384,512	v7_cnxT_320_light::v7_cnxT_320_light v10_cnxT_384_ema::v10_cnxT_384_ema v31_384ema_auc::fixres_v31_512	0.8114	submission_D4h_v7_v10_v31.csv
+11/11	D4i	320,384,448	v7_cnxT_320_light::v7_cnxT_320_light v40_384ema_s12::v40_384ema_s12 v31_384ema_auc::fixres_v31_448	0.8112	submission_D4i_v7_v40_v31.csv
