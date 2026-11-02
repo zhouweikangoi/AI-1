@@ -1,0 +1,193 @@
+{
+  "args": {
+    "data_root": "data/raw/cxr_first",
+    "model": "convnext_tiny",
+    "pretrained": true,
+    "img_size": 384,
+    "batch_size": 16,
+    "epochs": 10,
+    "warmup_epochs": 1,
+    "lr": 0.0002,
+    "weight_decay": 0.001,
+    "pos_weight": "auto",
+    "pos_weight_cap": 5.0,
+    "dropout": 0.15,
+    "strong_aug": false,
+    "workers": 0,
+    "view_weight": null,
+    "select_by": "view",
+    "cache": null,
+    "pack": "data/pack448",
+    "tag": "v10_cnxT_384_ema",
+    "out_root": "runs",
+    "study_mil": false,
+    "study_batch": 16,
+    "ema": true,
+    "ema_decay": 0.999
+  },
+  "n_params": 27827818,
+  "size_mb_fp32": 111.311272,
+  "best_auc": 0.8027741664209571,
+  "history": [
+    {
+      "epoch": 1,
+      "loss": 0.7169,
+      "lr": 0.0002,
+      "auc_image": 0.7694,
+      "auc_study": 0.7552,
+      "auc_view": 0.7257,
+      "select_score": 0.7257,
+      "weights": "ema",
+      "f1_study@0.5": 0.3346,
+      "sec": 380.4
+    },
+    {
+      "epoch": 2,
+      "loss": 0.6635,
+      "lr": 0.00019396926207859084,
+      "auc_image": 0.7929,
+      "auc_study": 0.7822,
+      "auc_view": 0.753,
+      "select_score": 0.753,
+      "weights": "ema",
+      "f1_study@0.5": 0.4006,
+      "sec": 333.6
+    },
+    {
+      "epoch": 3,
+      "loss": 0.6397,
+      "lr": 0.0001766044443118978,
+      "auc_image": 0.7989,
+      "auc_study": 0.7904,
+      "auc_view": 0.7614,
+      "select_score": 0.7614,
+      "weights": "ema",
+      "f1_study@0.5": 0.4241,
+      "sec": 333.7
+    },
+    {
+      "epoch": 4,
+      "loss": 0.6166,
+      "lr": 0.00015000000000000001,
+      "auc_image": 0.8058,
+      "auc_study": 0.796,
+      "auc_view": 0.7666,
+      "select_score": 0.7666,
+      "weights": "ema",
+      "f1_study@0.5": 0.4413,
+      "sec": 333.8
+    },
+    {
+      "epoch": 5,
+      "loss": 0.5871,
+      "lr": 0.00011736481776669306,
+      "auc_image": 0.8124,
+      "auc_study": 0.8028,
+      "auc_view": 0.7718,
+      "select_score": 0.7718,
+      "weights": "ema",
+      "f1_study@0.5": 0.4415,
+      "sec": 332.7
+    },
+    {
+      "epoch": 6,
+      "loss": 0.5454,
+      "lr": 8.263518223330697e-05,
+      "auc_image": 0.8126,
+      "auc_study": 0.8039,
+      "auc_view": 0.7718,
+      "select_score": 0.7718,
+      "weights": "ema",
+      "f1_study@0.5": 0.438,
+      "sec": 333.4
+    },
+    {
+      "epoch": 7,
+      "loss": 0.4903,
+      "lr": 4.999999999999998e-05,
+      "auc_image": 0.8087,
+      "auc_study": 0.8015,
+      "auc_view": 0.7699,
+      "select_score": 0.7699,
+      "weights": "ema",
+      "f1_study@0.5": 0.4454,
+      "sec": 333.2
+    },
+    {
+      "epoch": 8,
+      "loss": 0.4213,
+      "lr": 2.339555568810221e-05,
+      "auc_image": 0.8018,
+      "auc_study": 0.7983,
+      "auc_view": 0.7662,
+      "select_score": 0.7662,
+      "weights": "ema",
+      "f1_study@0.5": 0.4449,
+      "sec": 333.6
+    },
+    {
+      "epoch": 9,
+      "loss": 0.3667,
+      "lr": 6.030737921409169e-06,
+      "auc_image": 0.7956,
+      "auc_study": 0.7936,
+      "auc_view": 0.761,
+      "select_score": 0.761,
+      "weights": "ema",
+      "f1_study@0.5": 0.4375,
+      "sec": 333.0
+    },
+    {
+      "epoch": 10,
+      "loss": 0.3434,
+      "lr": 0.0,
+      "auc_image": 0.7919,
+      "auc_study": 0.7898,
+      "auc_view": 0.7583,
+      "select_score": 0.7583,
+      "weights": "ema",
+      "f1_study@0.5": 0.4301,
+      "sec": 332.8
+    }
+  ],
+  "best_score": 0.7718208052876219,
+  "select_by": "view",
+  "best_epoch": 5,
+  "best_weights": "ema",
+  "per_class_auc_study": [
+    0.7074101796407185,
+    0.8327743802196357,
+    0.7943606609979144,
+    0.7383710121216628,
+    0.8805165965404395,
+    0.7857166525837931,
+    0.7937886072601099,
+    0.7109287835977687,
+    0.9103891100552204,
+    0.8734856811923082
+  ],
+  "norm": {
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "soup_of": [
+    "runs\\v31_384ema_auc\\best.pt",
+    "runs\\v31_384ema_s21\\best.pt",
+    "runs\\v31_384ema_s22\\best.pt",
+    "runs\\v10_cnxT_384_ema\\best.pt"
+  ],
+  "soup_weights": [
+    0.25,
+    0.25,
+    0.25,
+    0.25
+  ]
+}
