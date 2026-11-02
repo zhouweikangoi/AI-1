@@ -74,7 +74,7 @@ run() {
     --data-root data/raw/cxr_first --pack "data/pack${size}" \
     --model "$model" --img-size "$size" --batch-size 16 \
     --epochs 10 --warmup-epochs 1 --lr 2e-4 --weight-decay 1e-3 \
-    --pos-weight auto --dropout 0.15 --select-by auc --norm "$norm" \
+    --pos-weight auto --pos-weight-cap 5.0 --dropout 0.15 --select-by auc --norm "$norm" \
     --seed "$seed" --save-last 10 --tag "$tag" 2>&1 | tee "runs/$tag.log"
 
   local rc=${PIPESTATUS[0]}
@@ -164,7 +164,7 @@ case "$DECISION" in
       --data-root data/raw/cxr_first --pack data/pack320 \
       --model efficientnet_b0 --img-size 320 --batch-size 32 \
       --epochs 10 --warmup-epochs 1 --lr 2e-4 --weight-decay 1e-3 \
-      --pos-weight auto --dropout 0.15 --select-by auc --seed 42 \
+      --pos-weight auto --pos-weight-cap 5.0 --dropout 0.15 --select-by auc --seed 42 \
       --save-last 10 --tag v57_effb0_bs32 2>&1 | tee "runs/v57_effb0_bs32.log"
     adabn v57_effb0_bs32 320
     ;;

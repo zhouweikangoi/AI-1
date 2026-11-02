@@ -53,15 +53,19 @@ from sklearn.metrics import roc_auc_score
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "code"))
-from data import CLASS_NAMES, VIEW_POSITIONS, dominant_view  # noqa: E402
+from data import CLASS_NAMES, study_views as data_study_views  # noqa: E402
 
 CACHE = ROOT / "runs" / ".cache_valid_pred"
 
 
 def load_study_level(tag: str, size: int | None):
-    """从缓存 npz 取图级概率 → 聚合成 Study 级。
-    返回 (sid列表, p[n,10], y[n,10], vp[n], 文件名)
-    ⚠️ 体位优先用缓存里的 `vp`（与 p/y 同序同源），避免再去 csv 按 Study_id 反查。"""
+    """从缓存 npz 取图级概率 → 聚合成 Study 级 + Study 主导体位。
+
+    ⚠️ 体位一律走 `data.study_views`（全项目唯一口径），**不要在这里再写一遍**：
+    缓存里的 `vp` 是 **int64 索引**（0=NA,1=AP,2=PA,3=LATERAL,4=LL）。本文件第一版
+    按字符串处理（`str(v).upper()`），859 个 Study 全部落回 "NA" → 只有一个体位组
+    → 增益恒等于 0 的**假阴性**。这是同族第 8 次（同实体两处两份口径）。
+    """
     cands = sorted(CACHE.glob(f"{tag}*valid*.npz"))
     if size is not None:
         cands = [c for c in cands if f"_{size}" in c.name] or cands
@@ -70,7 +74,6 @@ def load_study_level(tag: str, size: int | None):
     f = cands[0]
     d = np.load(f, allow_pickle=True)
     p, sid, y = d["p"], d["sid"], d["y"]
-    vp = d["vp"] if "vp" in d.files else None
     if p.ndim == 1 or p.shape[1] != len(CLASS_NAMES):
         raise SystemExit(f"!!! {f.name} 的概率维度不对: {p.shape}")
 
@@ -85,26 +88,20 @@ def load_study_level(tag: str, size: int | None):
     y_stu = ydf.groupby("_sid", sort=True)[list(CLASS_NAMES)].max()
 
     sids = p_stu.index.to_numpy()
-    if vp is not None:
-        grp = {}
-        for s, v in zip(np.asarray(sid), np.asarray(vp)):
-            grp.setdefault(str(s), []).append(str(v).strip().upper())
-        gv = np.array([dominant_view(grp.get(str(s), ["NA"])) for s in sids])
+    if "vp" in d.files:
+        m = data_study_views(np.asarray(sid), np.asarray(d["vp"]))
+        gv = np.array([m.get(s, "NA") for s in sids])
     else:
         gv = study_views_from_csv(sids)
     return sids, p_stu.to_numpy(), y_stu.to_numpy(), gv, f.name
 
 
 def study_views_from_csv(sids) -> np.ndarray:
-    """回退路径：从 valid.csv 聚合。缓存缺 `vp` 时才走这里。"""
+    """回退路径：缓存缺 `vp` 才走这里（valid.csv 的 ViewPosition 是字符串名）。"""
     df = pd.read_csv(ROOT / "data/raw/cxr_first/valid.csv",
                      encoding="utf-8-sig", dtype=str)
-    v = df["ViewPosition"].fillna("NA").str.strip().str.upper()
-    v = v.where(v.isin(VIEW_POSITIONS), "NA")
-    grp = {}
-    for s, vv in zip(df["Study_id"].astype(str), v):
-        grp.setdefault(s, []).append(vv)
-    return np.array([dominant_view(grp.get(str(s), ["NA"])) for s in sids])
+    m = data_study_views(df["Study_id"].to_numpy(), df["ViewPosition"].to_numpy())
+    return np.array([m.get(s, "NA") for s in sids])
 
 
 def macro_auc(y, p):
