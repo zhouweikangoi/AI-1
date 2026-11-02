@@ -51,6 +51,32 @@ MEMBERS = {
 }
 
 
+# 衍生品前缀：这些缓存本身是「多成员融合/权重汤」的产物，当成员用会重复计数、污染搜索
+DERIVED_PREFIX = ("fuse", "soup", "ref_", "path_", "ablate", "blend")
+
+# 自动发现的成员先过一道单模门槛：低于这条线的成员在 `50` 的 41 成员枚举里贡献为负，
+# 留着只把组合数放大一个数量级，并把搜索时间从 1 分钟拖到 5 分钟。
+MIN_SOLO = 0.795
+
+
+def discover_extra():
+    """自动发现 MEMBERS 里没登记的单模型缓存（新训练出来的成员）。
+
+    label 直接用缓存名（与 `predict.py --tag` 一致，人能对上）。不参与自检门。
+    只认 run-tag 形态的缓存；`fuse_*` / `soup*` / `ref_*` / `path_*` 这类衍生品一律跳过。
+    """
+    known = set(MEMBERS.values())
+    extra = {}
+    for f in sorted(CACHE.glob("*_valid_fp16.npz")):
+        name = f.name[: -len("_valid_fp16.npz")]
+        if name in known:
+            continue
+        if any(name.startswith(p) for p in DERIVED_PREFIX):
+            continue
+        extra[name] = name
+    return extra
+
+
 def load(name):
     f = CACHE / f"{name}_valid_fp16.npz"
     if not f.is_file():
@@ -99,7 +125,12 @@ def main():
         raise SystemExit("!!! 自检未过 —— 缓存口径变了，先查清楚再搜")
 
     P, Y = {}, None
-    for label, name in MEMBERS.items():
+    pool = dict(MEMBERS)
+    extra = discover_extra()
+    if extra:
+        pool.update(extra)
+        print(f"[自动发现] {len(extra)} 个未登记的单模型缓存：{' '.join(extra)}")
+    for label, name in pool.items():
         d = load(name)
         if d is None:
             continue
@@ -117,6 +148,15 @@ def main():
     for k, v in P.items():
         auc, _ = macro_auc(Y, v)
         singles.append((auc, k))
+    if extra:
+        solo = {k: a for a, k in singles}
+        drop = [k for k in list(P) if k in extra and solo[k] < MIN_SOLO]
+        if drop:
+            for k in drop:
+                P.pop(k)
+            singles = [s for s in singles if s[1] not in drop]
+            print(f"[门槛] 剔除 {len(drop)} 个弱单模（<{MIN_SOLO}）：{' '.join(drop)}")
+            print(f"[成员] 搜索池 {len(P)} 个")
     for auc, k in sorted(singles, reverse=True)[:8]:
         print(f"  {k:<10} {auc:.4f}")
 
@@ -132,7 +172,7 @@ def main():
         print(f"  {auc:.4f}  {desc}")
 
     print("\n=== 三成员加权（步长 0.1，权重和=1）===")
-    top2 = sorted(P, key=lambda k: -dict((s[1], s[0]) for s in singles)[k])[:6]
+    top2 = sorted(P, key=lambda k: -dict((s[1], s[0]) for s in singles)[k])[:8]
     tri = []
     for ka, kb, kc in itertools.combinations(top2, 3):
         for w1 in np.arange(0.1, 0.9, 0.1):
