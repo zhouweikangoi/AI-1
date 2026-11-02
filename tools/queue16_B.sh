@@ -80,62 +80,67 @@ adabn() {
 run v60_B_effb0_384 efficientnet_b0 384 21 && adabn v60_B_effb0_384 384
 run v61_B_r50_384   resnet50        384 21 && adabn v61_B_r50_384   384
 
-# ---------------------------------------------------------------- 阶段 B：BiT @384
-run v62_B_bit384_s21 resnetv2_50x1_bit 384 21
-run v63_B_bit384_s22 resnetv2_50x1_bit 384 22
+# ---------------------------------------------------------------- 阶段 B：BN 族第三族
+# dn121 补上"密集连接"这一形态，与我方 @320 的三族门禁对齐。
+# ⚠️ 原版这里是 BiT@384 两个 seed —— 已删除：`archive/26` 用四个负证据否证过
+#    （ep1/ep2 落后 0.020/0.034，逐轮增益只有 v7 的 44%；归一化、精度、lr 三个假设全否）。
+#    再跑一遍 = 拿 3 小时买一个 10 天前就知道的答案。
+run v62_B_dn121_384 densenet121 384 21 && adabn v62_B_dn121_384 384
 
-# ---------------------------------------------------------------- 阶段 C：分叉
+# ---------------------------------------------------------------- 阶段 C：体位分组归一化（CPU）
+# `51` 说 gap 的构造项 −0.0135 全在体位（test AP 49.1% vs valid 41.1%）。
+# 零 GPU、几分钟，且在你机器、你的成员上独立跑一次 —— 跨机复现比多跑一个 seed 有价值。
+note ""
+note "## 体位分组归一化（CPU） $(date '+%m-%d %H:%M')"
+"$PY" -u tools/view_rank_norm.py --tags v40_384ema_s21 v40_384ema_s22 --size 384 2>&1 \
+  | tee -a "$PROG" || note "!!! view_rank_norm 失败（CPU 实验，不影响训练）"
+
+# ---------------------------------------------------------------- 阶段 D：按 AdaBN 分叉
 note ""
 note "## 分叉决策 $(date '+%m-%d %H:%M') ｜ 剩余 $(( $(sec_left)/60 ))min"
-DECISION=$("$PY" - 2>/dev/null <<'PYEOF'
-import json, os, numpy as np
+DECISION=$("$PY" - 2>/dev/null <<'PYX'
+import json, os, sys, numpy as np
 def best(t):
-    p=f"runs/{t}/meta.json"
-    return json.load(open(p)).get("best_auc") if os.path.exists(p) else None
-def d(t):
-    p=f"runs/adabn_{t}_valid.npz"
-    if not os.path.exists(p): return None
-    z=np.load(p,allow_pickle=True); return float(z["auc_adabn"])-float(z["auc_base"])
-bits=[v for v in [best("v62_B_bit384_s21"),best("v63_B_bit384_s22")] if v]
-bmax=max(bits) if bits else 0.0
-ads=[v for v in [d("v60_B_effb0_384"),d("v61_B_r50_384")] if v is not None]
-amax=max(ads) if ads else -9.0
-import sys; print(f"bit_max={bmax:.4f} ada_max={amax:+.4f}",file=sys.stderr)
-if bmax>=0.803: print("BIT_STRONG")
-elif bmax>=0.790: print("BIT_MID")
-elif amax>=0.010: print("ADABN_STRONG")
-else: print("FALLBACK")
-PYEOF
+    q=f"runs/{t}/meta.json"
+    return json.load(open(q)).get("best_auc") if os.path.exists(q) else None
+def dd(t):
+    q=f"runs/adabn_{t}_valid.npz"
+    if not os.path.exists(q): return None
+    z=np.load(q,allow_pickle=True); return float(z["auc_adabn"])-float(z["auc_base"])
+fams=["v60_B_effb0_384","v61_B_r50_384","v62_B_dn121_384"]
+for t in fams:
+    b,a=best(t),dd(t)
+    if b is None: print(f"  {t}: 未完成",file=sys.stderr); continue
+    if a is None: print(f"  {t}: 基线 {b:.4f} ｜ AdaBN 未完成",file=sys.stderr)
+    else: print(f"  {t}: 基线 {b:.4f} -> {b+a:.4f}  delta={a:+.4f}",file=sys.stderr)
+vals=[v for v in (dd(t) for t in fams) if v is not None]
+amax=max(vals) if vals else -9.0
+print("ADABN_STRONG" if amax>=0.010 else ("ADABN_WEAK" if amax>=0.003 else "ADABN_NULL"))
+PYX
 )
-note "- BiT 最好 / AdaBN 最大 Δ → 分支 **$DECISION**"
+note "- AdaBN 最大 delta -> 分支 **$DECISION**"
 
 case "$DECISION" in
-  BIT_STRONG)
-    note "- 执行：BiT@384 补 2 seed + BiT@320 补 1 seed"
-    run v64_B_bit384_s7  resnetv2_50x1_bit 384 7
-    run v65_B_bit384_s99 resnetv2_50x1_bit 384 99
-    run v66_B_bit320_s21 resnetv2_50x1_bit 320 21
-    ;;
-  BIT_MID)
-    note "- 执行：BiT 补 3 seed（先确认收敛点，再谈融合）"
-    run v64_B_bit384_s7  resnetv2_50x1_bit 384 7
-    run v65_B_bit384_s99 resnetv2_50x1_bit 384 99
-    run v66_B_bit384_s42 resnetv2_50x1_bit 384 42
-    ;;
   ADABN_STRONG)
-    note "- 执行：BN 族最优族 @384 补 3 seed + AdaBN"
+    note "- delta >= +0.010: 最优族 @384 补 2 seed + AdaBN，然后停"
     run v64_B_effb0_s7   efficientnet_b0 384 7  && adabn v64_B_effb0_s7  384
     run v65_B_effb0_s22  efficientnet_b0 384 22 && adabn v65_B_effb0_s22 384
-    run v66_B_effb0_s99  efficientnet_b0 384 99 && adabn v66_B_effb0_s99 384
+    ;;
+  ADABN_WEAK)
+    note "- +0.003~+0.010: 只补 1 个 bs=32 对照（排除小 batch 压低），然后停"
+    ok_time && "$PY" -u code/train.py \
+      --data-root data/raw/cxr_first --pack data/pack384 \
+      --model efficientnet_b0 --img-size 384 --batch-size 32 \
+      --epochs 10 --warmup-epochs 1 --lr 2e-4 --weight-decay 1e-3 \
+      --pos-weight auto --dropout 0.15 --select-by auc --norm imagenet \
+      --ema --ema-decay 0.999 --seed 21 --save-last 10 --tag v64_B_effb0_bs32 \
+      2>&1 | tee "runs/v64_B_effb0_bs32.log"
+    adabn v64_B_effb0_bs32 384
     ;;
   *)
-    note "- 执行：BiT@384 补 2 seed + dn121@384 一次（多骨干覆盖）"
-    run v64_B_bit384_s7   resnetv2_50x1_bit 384 7
-    run v65_B_bit384_s99  resnetv2_50x1_bit 384 99
-    run v66_B_dn121_384   densenet121      384 21 && adabn v66_B_dn121_384 384
+    note "- AdaBN 判负 -> **不空转**，队列结束。剩余时间去做 B1/B3/B5 那些零 GPU 的活。"
     ;;
 esac
-
 note ""
 note "## 队列结束 $(date '+%m-%d %H:%M')"
 "$PY" - 2>&1 <<'PYEOF' | tee -a "$PROG"
