@@ -62,31 +62,35 @@ build() {
 
 note "# 日历预生成清单（2026-11-02 夜）"
 note ""
-note "> 由 \`tools/queue17_calendar.sh\` 自动追加。候选与理由见 \`58\` §3（队员 B 的 B5 日历）。"
+note "> 由 \`tools/queue17_calendar.sh\` 自动追加。**候选表按 \`63\` §3 重排**（覆盖 \`58\` §3 的机制多样性表）。"
+note "> 判据来源：gap 残差不可预测（\`63\` §1）→ 唯一可靠信号是本地分 → **10 个位置全部落在 ≥0.8110 的带上**。"
 note "> 硬判据：cost.py 88 Study 一致 + P95 延迟 < 100ms + sha256 记录。任一不过 → 当天用 D1 兜底。"
 
 # 11/3 D1 = submission_13_v7_v31.csv，**已存在且已核验**，不重建（make_sub 也会硬拒覆盖）
 note ""
-note "### 11/3 ｜ D1 ｜ v7@320 + v31@448 —— **现成** \`submission_13_v7_v31.csv\`（线上 0.7749 同源，77.0ms）"
+note "### 11/3 ｜ D1 ｜ v7@320 + v31auc@448 —— **现成** \`submission_13_v7_v31.csv\`（本地 0.8115、线上 0.7749 同源）"
 
-build 11/4 D12 "320,384" v13_cnxT_320_in12k v31_384ema_s22
-build 11/6 D6  "320,384" v7_cnxT_320_light v10_cnxT_384_ema
-build 11/7 D3  "320,384" v7_cnxT_320_light v31_384ema_s22
-build 11/8 D4  "320,448,384" v7_cnxT_320_light v31_384ema_auc v31_384ema_s22
-build 11/9 D5  "320,448" v13_cnxT_320_in12k v31_384ema_auc
-build 11/10 D8 "320,448" v22_v7seed1 v31_384ema_auc
-build 11/11 D10 "320,384" v7_cnxT_320_light v24_cnxT_384
+# ---- 新表（`63` §3）：全部含 448/512 前向，第三成员轮换。
+#      本地分来自 valid 缓存实测，单发 P(≥0.78) 见 `63` §3 表。
+build 11/4 D4a "320,384,448" v7_cnxT_320_light v40_384ema_s22  v31_384ema_auc   # 0.8121
+build 11/5 D4b "320,384,512" v7_cnxT_320_light v40_384ema_s22  v31_384ema_auc   # 0.8123（512 外推）
+build 11/6 D4c "320,384,448" v7_cnxT_320_light v40_384ema_s21  v31_384ema_auc   # 0.8118（她机器的 seed）
+build 11/7 D4d "320,320,448" v7_cnxT_320_light v13_cnxT_320_in12k v31_384ema_auc # 0.8117（换 320 侧）
+build 11/8 D4e "320,320,448" v7_cnxT_320_light v22_v7seed1    v31_384ema_auc   # 0.8115（换 seed）
+build 11/9 D4f "320,320,512" v7_cnxT_320_light v13_cnxT_320_in12k v31_384ema_auc # 0.8119
+build 11/10 D4g "320,320,512" v7_cnxT_320_light v22_v7seed1    v31_384ema_auc   # 0.8114
+build 11/11 D4h "320,384,512" v7_cnxT_320_light v10_cnxT_384_ema v31_384ema_auc # 0.8114
 
-# 11/5 D9 需要队员 B 的权重（Release weights-b-20261102）
-if [ -n "$WEIGHTS_S12" ] && [ -f "$WEIGHTS_S12" ]; then
+# 11/12 备用：需要队员 B 的 s12 权重（Release weights-b-20261102）
+if [ -f runs/v40_384ema_s12/best.pt ] || { [ -n "$WEIGHTS_S12" ] && [ -f "$WEIGHTS_S12" ]; }; then
   mkdir -p runs/v40_384ema_s12
   [ -f runs/v40_384ema_s12/best.pt ] || cp "$WEIGHTS_S12" runs/v40_384ema_s12/best.pt
-  build 11/5 D9 "320,384" v7_cnxT_320_light v40_384ema_s12
+  build 11/12 D4i "320,384,448" v7_cnxT_320_light v40_384ema_s12 v31_384ema_auc  # 0.8112
 else
   note ""
-  note "### 11/5 ｜ D9 ｜ v7@320 + v40s12@384 —— **跳过**：缺 \`runs/v40_384ema_s12/best.pt\`"
-  note "- 取到权重后：\`WEIGHTS_S12=/path/v40_384ema_s12.pt bash tools/queue17_calendar.sh --only D9\`"
-  note "- 兜底：11/5 若仍未取到，用 D3（v7+v31s22@384）顶上，两者本地差 0.0010（0.8094/0.8104）"
+  note "### 11/12 ｜ D4i ｜ v7@320 + s12@384 + v31auc@448 —— **跳过**：缺 \`runs/v40_384ema_s12/best.pt\`"
+  note "- 取到后：\`WEIGHTS_S12=/path/v40_384ema_s12.pt bash tools/queue17_calendar.sh --only 11/12\`"
+  note "- 兜底：任一已构建的 D4* 文件都能顶上（彼此本地差 ≤0.0011，在噪声内）"
 fi
 
 note ""
