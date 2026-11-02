@@ -215,20 +215,19 @@ def main():
         st = "✅" if not issues else "❌"
         hard += 1 if issues else 0
         soft += 1 if warns else 0
-        report.append((r["date"], r["cand"], st, fuse, delta, solos, frow, cids, issues, warns))
+        report.append((r["date"], r["cand"], st, fuse, r["label"], delta, solos, frow, cids, issues, warns))
 
     # ---- 输出 ----
     print("=" * 112)
     print(f"{'日':<7}{'候选':<10}{'态':<3}{'融合实测':>9}{'标注':>8}{'Δ':>9}   {'文件':<20}")
     print("=" * 112)
-    for date, cand, st, fuse, delta, solos, frow, cids, issues, warns in report:
+    for date, cand, st, fuse, label, delta, solos, frow, cids, issues, warns in report:
         fs = f"{fuse:.4f}" if fuse is not None else "  —  "
         ds = f"{delta:+.4f}" if delta is not None else "   —  "
-        lb = f"{dict((x[1], x[4]) for x in report)[cand]:.4f}"
-        print(f"{date:<7}{cand:<10}{st:<3}{fs:>9}{lb:>8}{ds:>9}   {frow:<20}")
+        print(f"{date:<7}{cand:<10}{st:<3}{fs:>9}{label:>8.4f}{ds:>9}   {frow:<20}")
     print()
 
-    for date, cand, st, fuse, delta, solos, frow, cids, issues, warns in report:
+    for date, cand, st, fuse, label, delta, solos, frow, cids, issues, warns in report:
         if not issues and not warns:
             continue
         print(f"--- {st} {date} {cand}   单模: {' '.join(solos)}")
