@@ -19,6 +19,7 @@
     python tools/fuse_search.py --top 20
 """
 import argparse
+import hashlib
 import itertools
 import sys
 from pathlib import Path
@@ -59,21 +60,49 @@ DERIVED_PREFIX = ("fuse", "soup", "ref_", "path_", "ablate", "blend")
 MIN_SOLO = 0.795
 
 
+def _sig(p):
+    """预测矩阵指纹：形状 + 内容 sha1（统一到 float32 逐位比较）"""
+    a = np.ascontiguousarray(p, dtype=np.float32)
+    return f"{a.shape}-{hashlib.sha1(a.tobytes()).hexdigest()}"
+
+
 def discover_extra():
     """自动发现 MEMBERS 里没登记的单模型缓存（新训练出来的成员）。
 
     label 直接用缓存名（与 `predict.py --tag` 一致，人能对上）。不参与自检门。
     只认 run-tag 形态的缓存；`fuse_*` / `soup*` / `ref_*` / `path_*` 这类衍生品一律跳过。
+
+    **内容去重**：跨机互备会让同一份预测以两个文件名同时存在（例：队长的
+    `fixres_v31_448` 与队员B 的 `v31_384ema_auc@448`，逐位相同）。两个都进池等于
+    自己和自己平均——权重 0.5/0.5 时看着像融合，其实什么也没加。所以按 `p` 数组的
+    sha1 做一次内容去重，先到先得（手写 MEMBERS 优先）。
     """
     known = set(MEMBERS.values())
-    extra = {}
+    seen = {}
+    for name in known:
+        d = load(name)
+        if d is not None:
+            seen[_sig(d[0])] = name
+    extra, dup = {}, []
     for f in sorted(CACHE.glob("*_valid_fp16.npz")):
         name = f.name[: -len("_valid_fp16.npz")]
         if name in known:
             continue
         if any(name.startswith(p) for p in DERIVED_PREFIX):
             continue
+        d = load(name)
+        if d is None:
+            continue
+        s = _sig(d[0])
+        if s in seen:
+            dup.append(f"{name}(≡{seen[s]})")
+            continue
+        seen[s] = name
         extra[name] = name
+    if dup:
+        print(f"[去重] {len(dup)} 个与已有成员逐位相同的副本，已跳过（防自己和自己平均）：")
+        for x in dup:
+            print(f"        {x}")
     return extra
 
 
