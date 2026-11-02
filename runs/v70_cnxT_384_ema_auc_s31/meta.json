@@ -157,6 +157,86 @@
       "weights": "ema",
       "f1_study@0.5": 0.456,
       "sec": 359.2
+    },
+    {
+      "epoch": 8,
+      "loss": 0.4768,
+      "lr": 5.845849869981137e-05,
+      "auc_image": 0.8055,
+      "auc_study": 0.7987,
+      "auc_view": null,
+      "auc_AP": 0.7369,
+      "auc_PA": 0.8727,
+      "auc_LAT": 0.729,
+      "auc_LL": null,
+      "select_score": 0.7987,
+      "weights": "ema",
+      "f1_study@0.5": 0.4499,
+      "sec": 344.0
+    },
+    {
+      "epoch": 9,
+      "loss": 0.4164,
+      "lr": 3.45139266054715e-05,
+      "auc_image": 0.7986,
+      "auc_study": 0.7949,
+      "auc_view": null,
+      "auc_AP": 0.7347,
+      "auc_PA": 0.8649,
+      "auc_LAT": 0.7091,
+      "auc_LL": null,
+      "select_score": 0.7949,
+      "weights": "ema",
+      "f1_study@0.5": 0.45,
+      "sec": 344.4
+    },
+    {
+      "epoch": 10,
+      "loss": 0.3594,
+      "lr": 1.587464671688187e-05,
+      "auc_image": 0.787,
+      "auc_study": 0.7859,
+      "auc_view": null,
+      "auc_AP": 0.7267,
+      "auc_PA": 0.8528,
+      "auc_LAT": 0.6713,
+      "auc_LL": null,
+      "select_score": 0.7859,
+      "weights": "ema",
+      "f1_study@0.5": 0.445,
+      "sec": 364.9
+    },
+    {
+      "epoch": 11,
+      "loss": 0.319,
+      "lr": 4.050702638550264e-06,
+      "auc_image": 0.7788,
+      "auc_study": 0.778,
+      "auc_view": null,
+      "auc_AP": 0.7178,
+      "auc_PA": 0.8432,
+      "auc_LAT": 0.6688,
+      "auc_LL": null,
+      "select_score": 0.778,
+      "weights": "ema",
+      "f1_study@0.5": 0.445,
+      "sec": 396.8
+    },
+    {
+      "epoch": 12,
+      "loss": 0.3019,
+      "lr": 0.0,
+      "auc_image": 0.7747,
+      "auc_study": 0.7743,
+      "auc_view": null,
+      "auc_AP": 0.7147,
+      "auc_PA": 0.8373,
+      "auc_LAT": 0.6635,
+      "auc_LL": null,
+      "select_score": 0.7743,
+      "weights": "ema",
+      "f1_study@0.5": 0.4422,
+      "sec": 342.5
     }
   ],
   "best_score": 0.8011662950613546,
@@ -174,5 +254,17 @@
     0.7241034557704847,
     0.908889816360601,
     0.8735447765604132
-  ]
+  ],
+  "norm": {
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  }
 }
