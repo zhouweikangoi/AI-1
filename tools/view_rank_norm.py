@@ -59,7 +59,9 @@ CACHE = ROOT / "runs" / ".cache_valid_pred"
 
 
 def load_study_level(tag: str, size: int | None):
-    """从缓存 npz 取图级概率 → 聚合成 Study 级。返回 (sid列表, p[n,10], y[n,10])"""
+    """从缓存 npz 取图级概率 → 聚合成 Study 级。
+    返回 (sid列表, p[n,10], y[n,10], vp[n], 文件名)
+    ⚠️ 体位优先用缓存里的 `vp`（与 p/y 同序同源），避免再去 csv 按 Study_id 反查。"""
     cands = sorted(CACHE.glob(f"{tag}*valid*.npz"))
     if size is not None:
         cands = [c for c in cands if f"_{size}" in c.name] or cands
@@ -68,6 +70,7 @@ def load_study_level(tag: str, size: int | None):
     f = cands[0]
     d = np.load(f, allow_pickle=True)
     p, sid, y = d["p"], d["sid"], d["y"]
+    vp = d["vp"] if "vp" in d.files else None
     if p.ndim == 1 or p.shape[1] != len(CLASS_NAMES):
         raise SystemExit(f"!!! {f.name} 的概率维度不对: {p.shape}")
 
@@ -82,11 +85,18 @@ def load_study_level(tag: str, size: int | None):
     y_stu = ydf.groupby("_sid", sort=True)[list(CLASS_NAMES)].max()
 
     sids = p_stu.index.to_numpy()
-    return sids, p_stu.to_numpy(), y_stu.to_numpy(), f.name
+    if vp is not None:
+        grp = {}
+        for s, v in zip(np.asarray(sid), np.asarray(vp)):
+            grp.setdefault(str(s), []).append(str(v).strip().upper())
+        gv = np.array([dominant_view(grp.get(str(s), ["NA"])) for s in sids])
+    else:
+        gv = study_views_from_csv(sids)
+    return sids, p_stu.to_numpy(), y_stu.to_numpy(), gv, f.name
 
 
-def study_views(sids) -> np.ndarray:
-    """每个 Study 的主导体位（图级 ViewPosition 聚合，不是首图展开）。"""
+def study_views_from_csv(sids) -> np.ndarray:
+    """回退路径：从 valid.csv 聚合。缓存缺 `vp` 时才走这里。"""
     df = pd.read_csv(ROOT / "data/raw/cxr_first/valid.csv",
                      encoding="utf-8-sig", dtype=str)
     v = df["ViewPosition"].fillna("NA").str.strip().str.upper()
@@ -151,8 +161,7 @@ def main():
 
     for tag in a.tags:
         try:
-            sids, p, y, fn = load_study_level(tag, a.size)
-            gv = study_views(sids)
+            sids, p, y, gv, fn = load_study_level(tag, a.size)
         except SystemExit as e:
             print(f"{tag:<26} 跳过：{e}")
             continue
