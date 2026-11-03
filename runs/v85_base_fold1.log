@@ -1,0 +1,18 @@
+[归一化] imagenet | mean=(0.485, 0.456, 0.406) std=(0.229, 0.224, 0.225)
+[精度] fp16
+[CV] fold=fold1  训练 24235 图 / 验证 6109 图
+[数据] 训练 24235 图 / 14810 Study ｜ 验证 6109 图 / 3703 Study
+[模型] convnext_tiny 预训练 | 27.8M 参数 | fp32 约 111 MB（500MB红线内）
+[损失] pos_weight: [5.0, 5.0, 5.0, 5.0, 5.0, 4.5, 4.300000190734863, 3.5, 3.5, 1.399999976158142]
+[损失] 目标 = bce
+[ep1/10] loss=0.7278 AUC图=0.7843 AUCStudy=0.7734 F1=0.3393 [ema] (314.5s)
+[ep2/10] loss=0.6701 AUC图=0.8036 AUCStudy=0.7921 F1=0.3789 [ema] (237.8s)
+[ep3/10] loss=0.6467 AUC图=0.8131 AUCStudy=0.8028 F1=0.4154 [raw] (237.6s)
+[ep4/10] loss=0.6231 AUC图=0.8181 AUCStudy=0.8078 F1=0.4121 [ema] (237.6s)
+[ep5/10] loss=0.593 AUC图=0.8202 AUCStudy=0.8107 F1=0.4314 [ema] (237.3s)
+[ep6/10] loss=0.5495 AUC图=0.8196 AUCStudy=0.8110 F1=0.4411 [ema] (237.1s)
+[ep7/10] loss=0.4864 AUC图=0.8134 AUCStudy=0.8059 F1=0.4361 [ema] (237.2s)
+[ep8/10] loss=0.4151 AUC图=0.8040 AUCStudy=0.7974 F1=0.4366 [ema] (237.2s)
+[ep9/10] loss=0.3576 AUC图=0.7942 AUCStudy=0.7878 F1=0.4320 [ema] (237.3s)
+[ep10/10] loss=0.3317 AUC图=0.7900 AUCStudy=0.7838 F1=0.4306 [ema] (237.2s)
+[完成] best Study-AUC=0.8110 → runs\v85_base_fold1\best.pt + meta.json（台账用）
