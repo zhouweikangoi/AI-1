@@ -164,7 +164,8 @@ class ViewCondNet(nn.Module):
     结构清晰可拆；其他骨干一旦被误用会直接报错，不会静默走错路径。
     """
 
-    def __init__(self, base, n_view: int = 5, emb: int = 64, aux_view: bool = False):
+    def __init__(self, base, n_view: int = 5, emb: int = 64, aux_view: bool = False,
+                 n_aux: int = None):
         super().__init__()
         if not hasattr(base, "features") or not hasattr(base, "avgpool"):
             raise NotImplementedError(
@@ -179,7 +180,8 @@ class ViewCondNet(nn.Module):
         nn.init.zeros_(self.view_film.weight)    # 恒等起点：见上方说明
         nn.init.zeros_(self.view_film.bias)
         self.aux_view = aux_view
-        self.aux_head = nn.Linear(dim, n_view) if aux_view else None
+        # n_aux 允许辅助头的类别数与体位编码数不同：T3 的朝向只有 3 类
+        self.aux_head = nn.Linear(dim, n_aux or n_view) if aux_view else None
 
     def forward(self, x, vp=None, return_aux: bool = False):
         h = self.avgpool(self.features(x))       # (B, C, 1, 1)
@@ -196,6 +198,7 @@ class ViewCondNet(nn.Module):
         return (logits, aux) if return_aux else logits
 
 
-def add_view_cond(model, n_view: int = 5, emb: int = 64, aux_view: bool = False):
+def add_view_cond(model, n_view: int = 5, emb: int = 64, aux_view: bool = False,
+                  n_aux: int = None):
     """把已 replace_head 的骨干包成体位条件化版本（原地替换子模块，参数名不变）"""
-    return ViewCondNet(model, n_view=n_view, emb=emb, aux_view=aux_view)
+    return ViewCondNet(model, n_view=n_view, emb=emb, aux_view=aux_view, n_aux=n_aux)

@@ -120,6 +120,40 @@ def view_index(v) -> int:
     return VIEW_TO_IDX.get(str(v).strip().upper(), 0)
 
 
+# ---- 朝向（PatientOrientation）编码 ----
+# T3 的假设：投照朝向（立位 Erect / 卧位 Recumbent）决定心脏纵隔是否被放大、
+# 胸腔是否受重力影响，而模型若不知道朝向，就必须靠"猜"来补偿这部分几何差异。
+# 与 ViewPosition 的区别：ViewPosition 是投照方向（前后位/后前位/侧位），
+# PatientOrientation 是患者体位（立/卧）。两者相关但不相同——床旁 AP 多为卧位，
+# 立位 PA 多为体检，但 LATERAL 立卧都有。所以这是一个**新**条件信号，不是 ViewPosition 的复刻。
+#
+# 分布（官方 train，30344 图）：Erect 23651 / Recumbent 3386 / 空 3307。
+# 空值占 10.9%，统一归 NA，不丢样本（与 ViewPosition 的处理一致）。
+ORIENTATIONS = ["NA", "Recumbent", "Erect"]
+ORIENT_TO_IDX = {v: i for i, v in enumerate(ORIENTATIONS)}
+
+
+def orient_index(v) -> int:
+    """PatientOrientation → 索引。未知/缺失/罕见写法 → 0(NA)。"""
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return 0
+    return ORIENT_TO_IDX.get(str(v).strip().title(), 0)
+
+
+def aux_index(field: str, v) -> int:
+    """辅助头的标签编码器。field ∈ {"view","orient"}。"""
+    return orient_index(v) if field == "orient" else view_index(v)
+
+
+def aux_column(field: str) -> str:
+    """辅助头标签在官方 split csv 里的列名。"""
+    return "PatientOrientation" if field == "orient" else "ViewPosition"
+
+
+def aux_num_classes(field: str) -> int:
+    return len(ORIENTATIONS) if field == "orient" else len(VIEW_POSITIONS)
+
+
 # Study 主导体位的并列优先序：前位 > 侧位 > 未知。
 # 为什么需要：valid 有 44.6% 的 Study 含多个体位（绝大多数是 PA+LATERAL），
 # 而众数在 1:1 时是并列的。官方标签是 Study 级、来自报告正文的"正面提及"，
@@ -252,8 +286,10 @@ class XrayDataset(torch.utils.data.Dataset):
     """
 
     def __init__(self, root, split="train", size: int = 224,
-                 train: bool = True, cache=None, with_view: bool = False):
+                 train: bool = True, cache=None, with_view: bool = False,
+                 aux_field: str = "view"):
         self.root = Path(root)
+        self.aux_field = aux_field
         self.split = split
         self.img_root = self.root / split
         if not self.img_root.is_dir():
@@ -283,7 +319,8 @@ class XrayDataset(torch.utils.data.Dataset):
                 continue
             y = label_map.get(r.Study_id, np.zeros(NUM_CLASSES, np.float32))
             self.rows.append((rel, r.Study_id, y))
-            self.vps.append(view_index(getattr(r, "ViewPosition", None)))
+            self.vps.append(aux_index(self.aux_field,
+                                     getattr(r, aux_column(self.aux_field), None)))
             self.subj_of.setdefault(r.Study_id, r.Subject_id)
         if missing:
             print(f"[data] ⚠️ {split}: {missing} 条 csv 记录找不到对应图像，已跳过")
@@ -455,7 +492,7 @@ class PackDataset(torch.utils.data.Dataset):
     def __init__(self, pack_root, split="train", size: int = 224, train: bool = True,
                  strong: bool = False, pad: bool = False, data_root=None,
                  crop_lo=None,
-                 with_view: bool = False, row_subset=None):
+                 with_view: bool = False, row_subset=None, aux_field: str = "view"):
         """row_subset : 行号数组，配合交叉验证用。
 
         只影响"哪些行参与"，npz/memmap 仍是全量（8.7GB 不能为每个 fold 复制一份）。
@@ -505,7 +542,10 @@ class PackDataset(torch.utils.data.Dataset):
                 raise RuntimeError("pack 索引与原始 csv 的 Study 序列不一致，"
                                    "先重跑 tools/pack_npy.py 再开条件化训练")
             # 保持全长：__getitem__ 用原始下标 ii 取，子集化会让体位错配
-            self.vps = [view_index(v) for v in raw.ViewPosition]
+            col = aux_column(aux_field)
+            if col not in raw.columns:
+                raise KeyError(f"原始 csv 缺 {col} 列，无法开 {aux_field} 辅助头")
+            self.vps = [aux_index(aux_field, v) for v in raw[col]]
 
     @property
     def labels(self) -> np.ndarray:
@@ -683,7 +723,8 @@ def view_match_weights(data_root, sids, train_split="train", target_split="test"
 def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   cache=None, splits=("train", "valid"), pack=None,
                   strong=False, pad=False, view_weight=None, with_view=False,
-                  row_subsets=None, view_match=None, crop_lo=None):
+                  row_subsets=None, view_match=None, crop_lo=None,
+                  aux_field: str = "view"):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
     pack 优先：给了 --pack 就走 memmap，速度差一个数量级（见 PackDataset 注释）。
@@ -700,15 +741,15 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
         tr_sub, va_sub = row_subsets if row_subsets else (None, None)
         tr = PackDataset(pack, splits[0], size, train=True, strong=strong,
                          pad=pad, data_root=data_root, with_view=with_view,
-                         row_subset=tr_sub, crop_lo=crop_lo)
+                         row_subset=tr_sub, crop_lo=crop_lo, aux_field=aux_field)
         va = PackDataset(pack, splits[1], size, train=False,
                          data_root=data_root, with_view=with_view,
-                         row_subset=va_sub)
+                         row_subset=va_sub, aux_field=aux_field)
     else:
         tr = XrayDataset(data_root, splits[0], size, train=True, cache=cache,
-                         with_view=with_view)
+                         with_view=with_view, aux_field=aux_field)
         va = XrayDataset(data_root, splits[1], size, train=False, cache=cache,
-                         with_view=with_view)
+                         with_view=with_view, aux_field=aux_field)
     common = dict(batch_size=batch_size, num_workers=workers,
                   persistent_workers=workers > 0, pin_memory=True,
                   prefetch_factor=4 if workers > 0 else None,

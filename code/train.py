@@ -26,7 +26,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from data import NUM_CLASSES, VIEW_POSITIONS, build_loaders
+from data import (NUM_CLASSES, ORIENTATIONS, VIEW_POSITIONS,
+                   aux_index, aux_num_classes, build_loaders)
 
 # AMP 精度开关（2026-10-31）：默认保持历史行为 fp16，不改变任何已有实验；
 # 加 bf16 选项是因为 GroupNorm 在 fp16 下方差容易失精度 —— BiT 系（全 GN）
@@ -204,6 +205,33 @@ def seed_all(s=42):
     np.random.seed(s)
     torch.manual_seed(s)
     torch.cuda.manual_seed_all(s)
+
+
+# ---------------------------------------------------------------- SAM / ASAM
+# 两段式最坏邻域更新（Foret et al. 2021 / Kwon et al. 2021 ASAM）：
+#   ① 在 w 处算梯度 g，把权重推到 w + ε，ε = ρ·g/‖g‖（ASAM 用 ρ·|w|·g/‖|w|·g‖）
+#   ② 在 w + ε 处再算一次梯度，把权重退回 w，用 ② 的梯度做 optimizer step
+# 关键：推理时权重是普通权重，不额外存"最坏权重"，评测口径完全不变。
+# 与 GradScaler 的冲突：一个 optimizer 在一个 step 内只能 unscale_ 一次，
+# 而 SAM 需要两次反传。所以 SAM 分支手动做 loss scaling，完全不碰 scaler 状态机。
+def sam_eps(model_params, rho: float, adaptive: bool = False, eps: float = 1e-12):
+    """返回扰动向量列表（与 model_params 等长，跳过无梯度参数）。"""
+    ps = [p for p in model_params if p.grad is not None]
+    if not ps or rho <= 0:
+        return ps, []
+    if adaptive:
+        e = [p.grad.detach() * p.detach().abs() for p in ps]
+        nrm = torch.norm(torch.stack([x.norm(2) for x in e]), 2)
+        return ps, [rho * x / (nrm + eps) for x in e]
+    nrm = torch.norm(torch.stack([p.grad.detach().norm(2) for p in ps]), 2)
+    return ps, [rho * p.grad.detach() / (nrm + eps) for p in ps]
+
+
+@torch.no_grad()
+def sam_shift(ps, e_w, sign: float = 1.0):
+    """sign=+1 推到最坏点，-1 退回原点。"""
+    for p, e in zip(ps, e_w):
+        p.add_(e, alpha=sign)
 
 
 @torch.inference_mode()
@@ -401,10 +429,23 @@ def main():
     ap.add_argument("--aux-view", type=float, default=0.0,
                     help="体位辅助分类损失权重（0=关闭）。用主特征额外预测体位，"
                          "逼迫骨干编码投照几何信息；该头推理时丢弃，不需要外部体位输入")
+    ap.add_argument("--aux-orient", type=float, default=0.0,
+                    help="T3 朝向辅助头（Recumbent/Erect）的 CE 权重，0=关闭。"
+                         "与 --aux-view 互斥。PatientOrientation 与 ViewPosition 是两个不同"
+                         "信号（立/卧 vs 前后位/侧位），train 分布 Erect 23651 / Recumbent 3386 / "
+                         "空 3307；该头推理时丢弃，部署不需要外部输入")
     ap.add_argument("--mixup", type=float, default=0.0,
                     help="Mixup 的 Beta(α,α) 参数，0=关闭。《补充说明》第4条明确允许 "
                          "Mixup/CutMix。多标签必须用 max 合并标签——线性插值会造出"
                          "\"半个病\"这种不存在的标签，等价于给所有类注入虚假负例")
+    ap.add_argument("--sam-rho", type=float, default=0.0,
+                    help="SAM/ASAM 的扰动半径 ρ，0=关闭。>0 时每步做两段式：先按当前梯度"
+                         "把权重推到最坏邻域 w+ε，再在 w+ε 处算梯度并回退到 w 更新。"
+                         "代价是前向/反向各 2 倍（墙钟约 1.9x）。"
+                         "推理完全不受影响（权重仍是普通权重），零合规风险")
+    ap.add_argument("--sam-adaptive", action="store_true",
+                    help="ASAM：扰动按 |w| 逐参数缩放后再全局归一，对尺度差异大的层更稳。"
+                         "需配合 --sam-rho>0")
     ap.add_argument("--amp-dtype", choices=["fp16", "bf16"], default="fp16",
                     help="混合精度 dtype。默认 fp16 = 历史全部实验的行为；"
                          "bf16 用于 GroupNorm 骨干（BiT 全 GN）—— GN 的方差在 fp16 "
@@ -415,6 +456,12 @@ def main():
                          "换预训练来源时这里必须一起换，否则第一层响应失真。"
                          "该值会写进 meta.json，推理侧自动恢复")
     args = ap.parse_args()
+    if args.aux_orient > 0 and args.aux_view > 0:
+        raise SystemExit("--aux-orient 与 --aux-view 互斥：一个辅助头只能有一种标签。"
+                         "要同时测两种信号请分两次跑（否则无法归因）")
+    if args.aux_orient > 0 and args.view_cond:
+        raise SystemExit("--aux-orient 与 --view-cond 互斥：FiLM 的条件输入是体位，"
+                         "辅助头标签是朝向，混在一起无法归因")
     if args.mixup > 0 and args.study_mil:
         raise SystemExit("--mixup 与 --study-mil 互斥：混合后 batch 内的 Study 归属已不存在")
     if args.mixup > 0 and args.view_cond:
@@ -473,15 +520,19 @@ def main():
         if not args.pack:
             raise SystemExit("--fold 必须配合 --pack（子集索引基于打包数组）")
 
+    # 辅助头：标签可以是体位（T2）或朝向（T3），二选一
+    AUX_FIELD = "orient" if args.aux_orient > 0 else "view"
+    AUX_W = args.aux_orient if args.aux_orient > 0 else args.aux_view
+
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
         workers=args.workers, cache=args.cache, pack=args.pack,
         strong=args.strong_aug, pad=args.pad_aug, crop_lo=args.crop_lo,
         view_weight=parse_view_weight(args.view_weight),
         view_match=args.view_match,
-        # 只要模型要用体位（条件化）或要预测体位（辅助损失），管线就得带上体位
-        with_view=bool(args.view_cond or args.aux_view > 0),
-        row_subsets=row_subsets, splits=splits)
+        # 只要模型要用体位（条件化）或要预测体位/朝向（辅助损失），管线就得带上这一列
+        with_view=bool(args.view_cond or args.aux_view > 0 or args.aux_orient > 0),
+        row_subsets=row_subsets, splits=splits, aux_field=AUX_FIELD)
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
           f"验证 {len(va_ds)} 图 / {va_ds.n_study} Study")
 
@@ -505,16 +556,18 @@ def main():
     use_tv_pretrained = args.pretrained and not args.init
     model = replace_head(build_model(args.model, use_tv_pretrained), args.model,
                          dropout=args.dropout)
-    WITH_VIEW = bool(args.view_cond or args.aux_view > 0)
+    WITH_VIEW = bool(args.view_cond or AUX_W > 0)
     if WITH_VIEW:
         model = add_view_cond(model, n_view=len(VIEW_POSITIONS),
-                              emb=args.view_emb, aux_view=args.aux_view > 0)
+                              emb=args.view_emb, aux_view=AUX_W > 0,
+                              n_aux=aux_num_classes(AUX_FIELD))
         if args.view_cond:
             print(f"[体位条件化] FiLM：view_emb {args.view_emb}d → γ/β 各 "
                   f"{model.classifier[0].normalized_shape[0]}d，零初始化（起点 ≡ 无条件）")
-        if args.aux_view > 0:
-            print(f"[体位辅助] 用主特征预测体位，CE 权重 {args.aux_view}"
-                  f"（该头推理时丢弃 → 部署时不需要外部体位输入）")
+        if AUX_W > 0:
+            _n = aux_num_classes(AUX_FIELD)
+            print(f"[辅助头] 标签={AUX_FIELD}（{_n} 类：{ORIENTATIONS if AUX_FIELD=='orient' else VIEW_POSITIONS}）"
+                  f"，CE 权重 {AUX_W}（该头推理时丢弃 → 部署不需要外部输入）")
         if not args.view_cond:
             print("[体位条件化] 关闭 FiLM，只训练辅助体位头（部署安全的变体）")
     model = model.to(device)
@@ -578,7 +631,15 @@ def main():
         if s < warmup_steps else
         0.5 * (1 + np.cos(np.pi * (s - warmup_steps) / max(total_steps - warmup_steps, 1))))
     # bf16 的动态范围与 fp32 相同，不需要 loss scaling（scaler 反而会干扰）
-    scaler = torch.amp.GradScaler("cuda", enabled=(args.amp_dtype == "fp16"))
+    # SAM 分支手动做 scaling（见内循环），此时必须关掉 scaler
+    scaler = torch.amp.GradScaler(
+        "cuda", enabled=(args.amp_dtype == "fp16" and args.sam_rho <= 0))
+    if args.sam_rho > 0:
+        print(f"[SAM] ρ={args.sam_rho} adaptive={args.sam_adaptive} "
+              f"→ 每步两次前向/反向（墙钟约 1.9x）；推理权重不变")
+    if args.sam_rho > 0 and args.sam_rho > 0.5:
+        print(f"[SAM] ⚠️ ρ={args.sam_rho} 偏大，常用 0.01~0.1（Adam 家族），"
+              f"0.5 以上多用于 SGD")
     ema = EMA(model, args.ema_decay) if args.ema else None
 
     meta = {"args": vars(args), "n_params": n_params, "size_mb_fp32": size_mb,
@@ -624,21 +685,45 @@ def main():
                 perm = torch.randperm(x.size(0), device=x.device)
                 x = lam * x + (1.0 - lam) * x[perm]
                 y = torch.maximum(y, y[perm])
+            def _fwd_loss():
+                with torch.amp.autocast("cuda", dtype=AMP_DTYPE):
+                    if WITH_VIEW:
+                        # 条件化时传真实体位；只开辅助头时传 None（FiLM 保持恒等）
+                        lg, ax = model(x, vp if args.view_cond else None,
+                                       return_aux=True)
+                    else:
+                        lg, ax = model(x), None
+                    ls = (study_mil_loss(lg, y, sids, pw_t) if args.study_mil
+                          else crit(lg, y))
+                    if ax is not None and AUX_W > 0:
+                        ls = ls + AUX_W * F.cross_entropy(ax, vp)
+                return ls
+
             opt.zero_grad(set_to_none=True)
-            with torch.amp.autocast("cuda", dtype=AMP_DTYPE):
-                if WITH_VIEW:
-                    # 条件化时传真实体位；只开辅助头时传 None（FiLM 保持恒等）
-                    logits, aux = model(x, vp if args.view_cond else None,
-                                        return_aux=True)
-                else:
-                    logits, aux = model(x), None
-                loss = (study_mil_loss(logits, y, sids, pw_t) if args.study_mil
-                        else crit(logits, y))
-                if aux is not None and args.aux_view > 0:
-                    loss = loss + args.aux_view * F.cross_entropy(aux, vp)
-            scaler.scale(loss).backward()
-            scaler.step(opt)
-            scaler.update()
+            loss = _fwd_loss()
+            if args.sam_rho > 0:
+                # 手动 loss scaling：GradScaler 在一个 step 内只允许 unscale_ 一次，
+                # 而 SAM 必须两次反传，所以这里整段绕开 scaler 状态机。
+                _s = 1024.0 if args.amp_dtype == "fp16" else 1.0
+                (_s * loss).backward()
+                ps, e_w = sam_eps(list(model.parameters()), args.sam_rho,
+                                  args.sam_adaptive)
+                for p in ps:
+                    p.grad.mul_(1.0 / _s)
+                sam_shift(ps, e_w, +1.0)          # 推到最坏邻域 w + ε
+                opt.zero_grad(set_to_none=True)
+                loss2 = _fwd_loss()               # 在 w + ε 处重算
+                (_s * loss2).backward()
+                sam_shift(ps, e_w, -1.0)          # 退回 w
+                for p in ps:
+                    if p.grad is not None:
+                        p.grad.mul_(1.0 / _s)
+                opt.step()
+                loss = loss2
+            else:
+                scaler.scale(loss).backward()
+                scaler.step(opt)
+                scaler.update()
             sched.step()
             if ema is not None:
                 ema.update(model)
