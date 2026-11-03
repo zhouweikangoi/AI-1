@@ -318,16 +318,22 @@ def study_view_of(sid_img, vp_img):
     return study_views(sid_img, vp_img)
 
 
-def per_view_auc(y_stu, p_stu, sid_stu, vp_study, min_n=20):
-    """Study 级 Macro-AUC 按体位拆解 —— AP 组是当前唯一真短板，必须每轮可见"""
+def per_view_auc(y_stu, p_stu, sid_stu, vp_study, min_n=20, names=None):
+    """Study 级 Macro-AUC 按体位拆解 —— AP 组是当前唯一真短板，必须每轮可见
+
+    names: 分组显示名。默认体位 5 类；开朝向辅助头（T3）时传 ORIENTATIONS（3 类）。
+           数据集侧把辅助标签存成索引、再经 study_views 映射回 VIEW_POSITIONS 名，
+           所以朝向头的分组键会是 "AP"/"PA"（实为 Recumbent/Erect）——按位重命名即可。
+    """
+    grp = names or VIEW_POSITIONS
     out = {}
-    for v in VIEW_POSITIONS[1:]:
+    for i, v in enumerate(VIEW_POSITIONS[1:len(grp)]):
         k = np.array([vp_study.get(s, "NA") == v for s in sid_stu])
         if k.sum() < min_n:
             continue
         a, _ = macro_auc(y_stu[k], p_stu[k])
         if not np.isnan(a):
-            out[v] = round(float(a), 4)
+            out[grp[i + 1]] = round(float(a), 4)
     return out
 
 
@@ -522,6 +528,7 @@ def main():
 
     # 辅助头：标签可以是体位（T2）或朝向（T3），二选一
     AUX_FIELD = "orient" if args.aux_orient > 0 else "view"
+    AUX_NAMES = ORIENTATIONS if AUX_FIELD == "orient" else VIEW_POSITIONS
     AUX_W = args.aux_orient if args.aux_orient > 0 else args.aux_view
 
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
@@ -664,7 +671,8 @@ def main():
         sc = auc_view if (args.select_by == "view" and tgt_view) else auc_stu
         return dict(img=auc_img, study=auc_stu, view=auc_view, f1=f1_stu,
                     score=sc, per=aucs_stu,
-                    per_view=per_view_auc(y_stu, p_stu, sid_stu, vp_stu))
+                    per_view=per_view_auc(y_stu, p_stu, sid_stu, vp_stu,
+                                          names=AUX_NAMES))
 
     for ep in range(args.epochs):
         model.train()
@@ -754,12 +762,13 @@ def main():
                "f1_study@0.5": round(f1_stu, 4),
                "sec": round(time.time() - t0, 1)}
         meta["history"].append(row)
-        pv_txt = ("  AP=" + f"{pv['AP']:.4f}" if "AP" in pv else "")
+        pv_txt = ("  ｜" + " ".join(f"{k}={v:.4f}" for k, v in pv.items())
+                  if pv else "")
         print(f"[ep{ep+1}/{args.epochs}] loss={row['loss']} "
               f"AUC图={auc_img:.4f} AUCStudy={auc_stu:.4f}"
               + (f" AUCview加权={auc_view:.4f}" if tgt_view else "")
               + f" F1={f1_stu:.4f}"
-              + (f" ｜{pv_txt} PA={pv.get('PA', float('nan')):.4f}" if pv else "")
+              + pv_txt
               + (f" [{src}]" if ema is not None else "")
               + f" ({row['sec']}s)")
         if score >= best:  # >=：至少落一个 last 可用的权重
