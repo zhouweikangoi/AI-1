@@ -65,3 +65,7 @@ runs/audit/quality_*.csv
 
 # ===== 缓存污染证据（本地保留，不入库）=====
 *.BAD_CSV
+
+# ===== 打包 staging（含 429MB 权重副本，产物不入库；zip 本身已被 *.zip 忽略）=====
+打包/
+# 注：submission_pkg/model/ 下只需入库 meta.json；best.pt 已被全局 *.pt 规则忽略

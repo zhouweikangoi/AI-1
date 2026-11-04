@@ -23,11 +23,18 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from data import NUM_CLASSES, build_loaders
+from data import (NUM_CLASSES, ORIENTATIONS, VIEW_POSITIONS,
+                   aux_index, aux_num_classes, build_loaders)
+
+# AMP 精度开关（2026-10-31）：默认保持历史行为 fp16，不改变任何已有实验；
+# 加 bf16 选项是因为 GroupNorm 在 fp16 下方差容易失精度 —— BiT 系（全 GN）
+# 的原生训练用 bf16/fp32，用 fp16 可能压住排序能力。由 --amp-dtype 设置。
+AMP_DTYPE = torch.float16
 from metrics import aggregate_study, macro_auc, macro_f1
-from model import HEADS, build_model, replace_head
+from model import HEADS, add_view_cond, build_model, replace_head
 
 
 class StudyBatchSampler:
@@ -200,17 +207,51 @@ def seed_all(s=42):
     torch.cuda.manual_seed_all(s)
 
 
+# ---------------------------------------------------------------- SAM / ASAM
+# 两段式最坏邻域更新（Foret et al. 2021 / Kwon et al. 2021 ASAM）：
+#   ① 在 w 处算梯度 g，把权重推到 w + ε，ε = ρ·g/‖g‖（ASAM 用 ρ·|w|·g/‖|w|·g‖）
+#   ② 在 w + ε 处再算一次梯度，把权重退回 w，用 ② 的梯度做 optimizer step
+# 关键：推理时权重是普通权重，不额外存"最坏权重"，评测口径完全不变。
+# 与 GradScaler 的冲突：一个 optimizer 在一个 step 内只能 unscale_ 一次，
+# 而 SAM 需要两次反传。所以 SAM 分支手动做 loss scaling，完全不碰 scaler 状态机。
+def sam_eps(model_params, rho: float, adaptive: bool = False, eps: float = 1e-12):
+    """返回扰动向量列表（与 model_params 等长，跳过无梯度参数）。"""
+    ps = [p for p in model_params if p.grad is not None]
+    if not ps or rho <= 0:
+        return ps, []
+    if adaptive:
+        e = [p.grad.detach() * p.detach().abs() for p in ps]
+        nrm = torch.norm(torch.stack([x.norm(2) for x in e]), 2)
+        return ps, [rho * x / (nrm + eps) for x in e]
+    nrm = torch.norm(torch.stack([p.grad.detach().norm(2) for p in ps]), 2)
+    return ps, [rho * p.grad.detach() / (nrm + eps) for p in ps]
+
+
+@torch.no_grad()
+def sam_shift(ps, e_w, sign: float = 1.0):
+    """sign=+1 推到最坏点，-1 退回原点。"""
+    for p, e in zip(ps, e_w):
+        p.add_(e, alpha=sign)
+
+
 @torch.inference_mode()
-def evaluate(model, loader, device):
+def evaluate(model, loader, device, with_view: bool = False):
     model.eval()
-    ys, ps, sids = [], [], []
-    for x, y, sid in loader:
-        with torch.amp.autocast("cuda"):
-            p = model(x.to(device, non_blocking=True))
+    ys, ps, sids, vps = [], [], [], []
+    for batch in loader:
+        x, y, sid = batch[0], batch[1], batch[2]
+        x = x.to(device, non_blocking=True)
+        vp = batch[3].to(device, non_blocking=True) if with_view else None
+        with torch.amp.autocast("cuda", dtype=AMP_DTYPE):
+            p = model(x, vp) if with_view else model(x)
         ps.append(torch.sigmoid(p.float()).cpu())
         ys.append(y)
         sids += list(sid)
-    return (torch.cat(ys).numpy(), torch.cat(ps).numpy(), sids)
+        if with_view:
+            vps += vp.cpu().tolist()
+    if with_view:
+        return torch.cat(ys).numpy(), torch.cat(ps).numpy(), sids, vps
+    return torch.cat(ys).numpy(), torch.cat(ps).numpy(), sids
 
 
 def parse_view_weight(s):
@@ -226,10 +267,18 @@ def parse_view_weight(s):
 
 
 def load_view_of_study(data_root, split):
-    """Study_id → 主导体位（一个 Study 多图时取首张图的值，与 diag_view 一致）"""
+    """Study_id → 主导体位（统一用 data.dominant_view：众数，并列按前位优先）
+
+    ⚠️ 2026-10-29 修正：原实现是 `x.iloc[0]`（首图体位）。首图体位把一个
+    PA+LATERAL 的 Study 整体算成 PA，valid 上 Study 级体位因此与真实构成有偏差，
+    进而让"按 test 体位分布加权"的选优口径失真（详见 14-数据审计与体位漂移诊断.md）。
+    现在与 eval_pool.py / tools/eval_viewcond.py 共用同一口径。
+    """
+    from data import dominant_view
+
     df = pd.read_csv(f"{data_root}/{split}.csv", encoding="utf-8-sig", dtype=str)
-    return df.groupby("Study_id").ViewPosition.agg(
-        lambda x: x.fillna("NA").iloc[0]).to_dict()
+    return {sid: dominant_view(list(g.fillna("NA")))
+            for sid, g in df.groupby("Study_id", sort=False).ViewPosition}
 
 
 def view_dist(data_root, split="test"):
@@ -263,6 +312,31 @@ def stratified_macro_auc(y, p, sids, vp, target_dist, min_n=20):
     return num / den if den > 0 else float("nan")
 
 
+def study_view_of(sid_img, vp_img):
+    """图级体位 → Study 级主导体位（统一口径，见 data.dominant_view）"""
+    from data import study_views
+    return study_views(sid_img, vp_img)
+
+
+def per_view_auc(y_stu, p_stu, sid_stu, vp_study, min_n=20, names=None):
+    """Study 级 Macro-AUC 按体位拆解 —— AP 组是当前唯一真短板，必须每轮可见
+
+    names: 分组显示名。默认体位 5 类；开朝向辅助头（T3）时传 ORIENTATIONS（3 类）。
+           数据集侧把辅助标签存成索引、再经 study_views 映射回 VIEW_POSITIONS 名，
+           所以朝向头的分组键会是 "AP"/"PA"（实为 Recumbent/Erect）——按位重命名即可。
+    """
+    grp = names or VIEW_POSITIONS
+    out = {}
+    for i, v in enumerate(VIEW_POSITIONS[1:len(grp)]):
+        k = np.array([vp_study.get(s, "NA") == v for s in sid_stu])
+        if k.sum() < min_n:
+            continue
+        a, _ = macro_auc(y_stu[k], p_stu[k])
+        if not np.isnan(a):
+            out[grp[i + 1]] = round(float(a), 4)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", default="data/mock")
@@ -281,25 +355,57 @@ def main():
     ap.add_argument("--pos-weight-cap", type=float, default=10.0,
                     help="pos_weight 上限。v0 用 10 时类别 1/2（阳性率 2.8%%/4.3%%）"
                          "被压得过重，AUC 未获益；建议 3~5")
+
+    ap.add_argument("--pos-weight-values", default="",
+                    help="逐类 pos_weight，逗号分隔 10 个值，直接覆盖 auto+cap 的结果。"
+                         "用于逐类控制（例：idx3 放开到 12.2 而 idx0 仍压 5.0）。"
+                         "留空=原行为（auto + cap），不影响任何历史实验。")
     ap.add_argument("--dropout", type=float, default=0.2,
                     help="分类头 dropout。v1 在 320px/15 轮时第 5 轮就见顶、之后"
                          "loss 降而 AUC 掉（过拟合），v2 调到 0.35")
     ap.add_argument("--strong-aug", action="store_true",
                     help="强增强：裁 75~100%%、旋转 ±8°、随机擦除 15%%、"
                          "对比度/亮度 ±20%%（v1 过拟合后启用）")
+    ap.add_argument("--pad-aug", action="store_true",
+                    help="pad 增强（2026-11-01）：**不裁**，整图缩到 88~100%% 后随机贴到 "
+                         "s×s 画布。用途是修「训练裁 85~100%%（等于放大 0~8%%）、推理不裁」"
+                         "这个一致性缺陷——实测 v7 在 crop_85 下掉 0.0086，说明它学到的是"
+                         "局部放大先验而非裁剪不变性（47 号 §3）。与 --strong-aug 互斥。")
+    ap.add_argument("--crop-lo", type=float, default=None, metavar="F",
+                    help="训练随机裁剪的面积下限（0~1），默认 0.85（--strong-aug 时 0.75）。"
+                         "对应放大倍数 1/sqrt(F)：0.85→1.00~1.085、0.75→1.00~1.155、"
+                         "0.70→1.00~1.195。2026-11-02 新增：pad(=不放大) 320 −0.0114 / "
+                         "384 −0.0048，而 crop 0.85 更好 → 上限随放大上升，故把放大强度"
+                         "做成可调单因子（台账 §59）。与 --pad-aug 互斥。")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--view-weight", default=None,
                     help="按体位过采样，如 \"AP=1.5\"（可逗号多组）。实测 valid 上 "
-                         "AP 体位 AUC 0.7411 vs PA 0.8653，而 test 主导体位里 AP 占 "
-                         "63.8%%（train 仅 40%%）—— 短板正落在被放大的一侧")
-    ap.add_argument("--select-by", choices=["auc", "view"], default="auc",                    help="选 best.pt 的标准：auc=valid 原始 Study-AUC（默认）；"
-                         "view=按 test 体位分布分层的加权 AUC（更贴近线上构成）")
+                         "AP 体位 AUC 0.7411 vs PA 0.8653。⚠️ 2026-10-31 口径订正："
+                         "test 主导体位里 AP 占 63.8%% 是 **Study 级**，同口径下 "
+                         "train 是 54.4%%（不是 40%%，40%% 是图级）")
+    ap.add_argument("--view-match", default=None, metavar="SPLIT",
+                    help="按 SPLIT 的 Study 级主导体位构成重采样，如 --view-match valid。"
+                         "⛔ SPLIT=test 会被拒绝（规则第 5 条：不得用测试集统计量拟合参数）。"
+                         "与 --view-weight 互斥")
+    ap.add_argument("--select-by", choices=["auc"], default="auc",
+                    help="选 best.pt 的标准：auc=valid 原始 Study-AUC（唯一允许值）。"
+                         "原 view 选项已于 2026-10-31 移除：它按 test.csv 的 Study 级体位"
+                         "构成加权选 ckpt，违反规则第 5 条「测试集不得用于 checkpoint 选择"
+                         "或任何参数拟合」。需要看体位加权指标请离线跑 tools/view_shift.py，"
+                         "且该指标只可用于事后解释 gap，不得作为选优/调参依据")
     ap.add_argument("--cache", default=None,
                     help="预缩放缓存根（tools/make_cache.py 生成）")
     ap.add_argument("--pack", default=None,
                     help="打包目录（tools/pack_npy.py 生成）——比 --cache 快一个数量级，优先用")
     ap.add_argument("--tag", default=None, help="输出目录名；缺省按配置自动生成")
     ap.add_argument("--out-root", default="runs")
+    ap.add_argument("--seed", type=int, default=42,
+                    help="随机种子（权重初始化之后的增强/打乱/shuffle）。"
+                         "同配置不同种子的模型误差独立，是比'换配置'更可靠的集成来源")
+    ap.add_argument("--fold", default=None,
+                    help="交叉验证折文件（.npz，含 train_rows/valid_rows 两个行索引数组）。"
+                         "给出后训练/验证都从 train.npy 取子集，官方 valid 集不参与。"
+                         "由 tools/make_folds.py 生成；两台机器必须用同一份折文件")
     ap.add_argument("--study-mil", action="store_true",
                     help="Study 级训练：同 Study 所有图同 batch，sigmoid 后按 Study 平均再算 BCE。"
                          "对齐官方评分单位，避免把 Study 标签复制到每张图上造成的标签噪声")
@@ -320,9 +426,65 @@ def main():
                          "ImageNet-12k/22k 预训练——torchvision 只发布 1k 版本，"
                          "timm 的更强权重可由 tools/convert_timm_init.py 转换得到。"
                          "分类头形状不符会被跳过，其余逐项载入")
+    ap.add_argument("--view-cond", action="store_true",
+                    help="体位条件化：把 ViewPosition 编码成 embedding 做 FiLM 调制 "
+                         "（h*(1+γ)+β，γ/β 零初始化 → 起点与不加体位逐位相同）。"
+                         "动机：AP 组 Study-AUC 0.745 vs PA 0.873，而 test 里 AP 占 62.6%%，"
+                         "12 个模型在 AP 组全撞 0.719–0.745 的窄带")
+    ap.add_argument("--view-emb", type=int, default=64, help="体位 embedding 维度")
+    ap.add_argument("--aux-view", type=float, default=0.0,
+                    help="体位辅助分类损失权重（0=关闭）。用主特征额外预测体位，"
+                         "逼迫骨干编码投照几何信息；该头推理时丢弃，不需要外部体位输入")
+    ap.add_argument("--aux-orient", type=float, default=0.0,
+                    help="T3 朝向辅助头（Recumbent/Erect）的 CE 权重，0=关闭。"
+                         "与 --aux-view 互斥。PatientOrientation 与 ViewPosition 是两个不同"
+                         "信号（立/卧 vs 前后位/侧位），train 分布 Erect 23651 / Recumbent 3386 / "
+                         "空 3307；该头推理时丢弃，部署不需要外部输入")
+    ap.add_argument("--mixup", type=float, default=0.0,
+                    help="Mixup 的 Beta(α,α) 参数，0=关闭。《补充说明》第4条明确允许 "
+                         "Mixup/CutMix。多标签必须用 max 合并标签——线性插值会造出"
+                         "\"半个病\"这种不存在的标签，等价于给所有类注入虚假负例")
+    ap.add_argument("--sam-rho", type=float, default=0.0,
+                    help="SAM/ASAM 的扰动半径 ρ，0=关闭。>0 时每步做两段式：先按当前梯度"
+                         "把权重推到最坏邻域 w+ε，再在 w+ε 处算梯度并回退到 w 更新。"
+                         "代价是前向/反向各 2 倍（墙钟约 1.9x）。"
+                         "推理完全不受影响（权重仍是普通权重），零合规风险")
+    ap.add_argument("--sam-adaptive", action="store_true",
+                    help="ASAM：扰动按 |w| 逐参数缩放后再全局归一，对尺度差异大的层更稳。"
+                         "需配合 --sam-rho>0")
+    ap.add_argument("--amp-dtype", choices=["fp16", "bf16"], default="fp16",
+                    help="混合精度 dtype。默认 fp16 = 历史全部实验的行为；"
+                         "bf16 用于 GroupNorm 骨干（BiT 全 GN）—— GN 的方差在 fp16 "
+                         "下易失精度，bf16 与 fp32 同动态范围，不需要 loss scaling")
+    ap.add_argument("--norm", choices=["imagenet", "bit"], default="imagenet",
+                    help="输入归一化方案。imagenet=全项目历史默认；bit=mean/std 全 0.5 "
+                         "（等价把像素映射到 [-1,1]），BiT-M 权重的原生预处理。"
+                         "换预训练来源时这里必须一起换，否则第一层响应失真。"
+                         "该值会写进 meta.json，推理侧自动恢复")
     args = ap.parse_args()
+    if args.aux_orient > 0 and args.aux_view > 0:
+        raise SystemExit("--aux-orient 与 --aux-view 互斥：一个辅助头只能有一种标签。"
+                         "要同时测两种信号请分两次跑（否则无法归因）")
+    if args.aux_orient > 0 and args.view_cond:
+        raise SystemExit("--aux-orient 与 --view-cond 互斥：FiLM 的条件输入是体位，"
+                         "辅助头标签是朝向，混在一起无法归因")
+    if args.mixup > 0 and args.study_mil:
+        raise SystemExit("--mixup 与 --study-mil 互斥：混合后 batch 内的 Study 归属已不存在")
+    if args.mixup > 0 and args.view_cond:
+        raise SystemExit("--mixup 与 --view-cond 互斥：混合图的体位无定义")
+    if (args.view_match or "").lower() == "test":
+        raise SystemExit(
+            "⛔ --view-match test 被拒绝：按测试集体位构成重采样 = 把测试集统计量\n"
+            "   拟合进训练参数，违反规则第 5 条，严重档为「取消本届成绩并公示」。\n"
+            "   本地合规的替代：--view-match valid（或 train），或 tools/view_shift.py 做事后诊断。")
 
-    seed_all()
+    seed_all(args.seed)
+    from data import set_norm
+    _nm, _ns = set_norm(args.norm)
+    print(f"[归一化] {args.norm} | mean={_nm} std={_ns}")
+    global AMP_DTYPE
+    AMP_DTYPE = torch.bfloat16 if args.amp_dtype == "bf16" else torch.float16
+    print(f"[精度] {args.amp_dtype}")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     # MIL 下每个 batch 的图片数不同（16 个 Study 可能 16 张也可能 40 张），
     # benchmark=True 会为每个新 shape 重新搜 kernel —— 实测把一轮从 220s 拖到 745s。
@@ -336,11 +498,48 @@ def main():
     out_dir = Path(args.out_root) / tag
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # 交叉验证：给了 --fold 就改用 train.npy 的行子集，valid 不再是官方 valid 集。
+    # 动机（2026-10-29）：valid 只有 434 个有效观测（患者内 ICC=0.154 折算），
+    # 配对分辨力 0.0052；train 有 15351 个，5-fold OOF 能把分辨力压到 ~0.001。
+    row_subsets, splits = None, ("train", "valid")
+    if args.pad_aug:
+        # pad 增强只在 pack 路径实现（XrayDataset 走 PIL 管线，未接 pad）。
+        # 静默失效是"静默 bug"类坑，宁可硬报错。
+        if not args.pack:
+            raise SystemExit("--pad-aug 需要 --pack（XrayDataset 分支未实现 pad 增强）")
+        if args.strong_aug:
+            raise SystemExit("--pad-aug 与 --strong-aug 互斥（前者取代裁剪，不是叠加）")
+        if args.crop_lo is not None:
+            raise SystemExit("--crop-lo 与 --pad-aug 互斥（pad 不裁剪，裁剪下限无意义）")
+    # ⚠️ 这一段必须在 if args.pad_aug 之外 —— 否则不用 pad 时校验永不触发
+    if args.crop_lo is not None:
+        if not (0.30 <= args.crop_lo <= 1.0):
+            raise SystemExit("--crop-lo 必须在 0.30~1.0 之间（实测合理区间）")
+        if args.strong_aug:
+            raise SystemExit("--crop-lo 与 --strong-aug 互斥（后者已固定 0.75，会覆盖本参数）")
+    if args.fold:
+        _z = np.load(args.fold)
+        row_subsets = (_z["train_rows"], _z["valid_rows"])
+        splits = ("train", "train")
+        print(f"[CV] fold={Path(args.fold).stem}  "
+              f"训练 {len(row_subsets[0])} 图 / 验证 {len(row_subsets[1])} 图")
+        if not args.pack:
+            raise SystemExit("--fold 必须配合 --pack（子集索引基于打包数组）")
+
+    # 辅助头：标签可以是体位（T2）或朝向（T3），二选一
+    AUX_FIELD = "orient" if args.aux_orient > 0 else "view"
+    AUX_NAMES = ORIENTATIONS if AUX_FIELD == "orient" else VIEW_POSITIONS
+    AUX_W = args.aux_orient if args.aux_orient > 0 else args.aux_view
+
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
         workers=args.workers, cache=args.cache, pack=args.pack,
-        strong=args.strong_aug,
-        view_weight=parse_view_weight(args.view_weight))
+        strong=args.strong_aug, pad=args.pad_aug, crop_lo=args.crop_lo,
+        view_weight=parse_view_weight(args.view_weight),
+        view_match=args.view_match,
+        # 只要模型要用体位（条件化）或要预测体位/朝向（辅助损失），管线就得带上这一列
+        with_view=bool(args.view_cond or args.aux_view > 0 or args.aux_orient > 0),
+        row_subsets=row_subsets, splits=splits, aux_field=AUX_FIELD)
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
           f"验证 {len(va_ds)} 图 / {va_ds.n_study} Study")
 
@@ -357,16 +556,28 @@ def main():
               f"多图 Study {sum(1 for v in sampler.groups.values() if len(v)>1)} 个"
               f"（占 {sum(1 for v in sampler.groups.values() if len(v)>1)/len(sampler.groups)*100:.1f}%）")
 
-    vp_valid, tgt_view = None, None
-    if args.select_by == "view":
-        vp_valid = load_view_of_study(args.data_root, "valid")
-        tgt_view = view_dist(args.data_root, "test")
-        print("[选优] 按 test 体位构成加权："
-              + "  ".join(f"{k}:{v*100:.1f}%" for k, v in tgt_view.items()))
+    # valid 体位（合规）：用于每轮打印 AP/PA 分组 AUC —— 诊断不违规；
+    # test 体位构成（tgt_view）**永不加载**，见 --select-by 的说明。
+    vp_valid, tgt_view = load_view_of_study(args.data_root, "valid"), None
 
     use_tv_pretrained = args.pretrained and not args.init
     model = replace_head(build_model(args.model, use_tv_pretrained), args.model,
-                         dropout=args.dropout).to(device)
+                         dropout=args.dropout)
+    WITH_VIEW = bool(args.view_cond or AUX_W > 0)
+    if WITH_VIEW:
+        model = add_view_cond(model, n_view=len(VIEW_POSITIONS),
+                              emb=args.view_emb, aux_view=AUX_W > 0,
+                              n_aux=aux_num_classes(AUX_FIELD))
+        if args.view_cond:
+            print(f"[体位条件化] FiLM：view_emb {args.view_emb}d → γ/β 各 "
+                  f"{model.classifier[0].normalized_shape[0]}d，零初始化（起点 ≡ 无条件）")
+        if AUX_W > 0:
+            _n = aux_num_classes(AUX_FIELD)
+            print(f"[辅助头] 标签={AUX_FIELD}（{_n} 类：{ORIENTATIONS if AUX_FIELD=='orient' else VIEW_POSITIONS}）"
+                  f"，CE 权重 {AUX_W}（该头推理时丢弃 → 部署不需要外部输入）")
+        if not args.view_cond:
+            print("[体位条件化] 关闭 FiLM，只训练辅助体位头（部署安全的变体）")
+    model = model.to(device)
 
     if args.init:
         # 只载入形状完全匹配的项：分类头是 1000 类 vs 我们的 10 类，必然被跳过。
@@ -401,6 +612,14 @@ def main():
             neg = len(tr_ds.rows) - pos
         pw = np.clip(neg / np.maximum(pos, 1), 1.0, args.pos_weight_cap)
         print(f"[损失] pos_weight: {np.round(pw, 1).tolist()}")
+        # 逐类覆盖（2026-10-31）：标量 cap 只能整体缩放，无法做到"idx0 压回 5、idx3 放到 12"。
+        # 两台机器的 cap 实验合起来看，增益集中在 idx3、损失集中在 idx0，必须逐类给。
+        if args.pos_weight_values:
+            vals = [float(x) for x in args.pos_weight_values.split(",") if x.strip()]
+            if len(vals) != NUM_CLASSES:
+                raise ValueError(f"--pos-weight-values 需要 {NUM_CLASSES} 个值，收到 {len(vals)} 个")
+            pw = np.array(vals, dtype=np.float64)
+            print(f"[损失] 逐类覆盖 pos_weight: {np.round(pw, 1).tolist()}（cap={args.pos_weight_cap} 已失效）")
         pw_t = torch.tensor(pw, dtype=torch.float32, device=device)
     else:
         pw_t = None
@@ -418,7 +637,16 @@ def main():
         opt, lambda s: min((s + 1) / warmup_steps, 1.0)
         if s < warmup_steps else
         0.5 * (1 + np.cos(np.pi * (s - warmup_steps) / max(total_steps - warmup_steps, 1))))
-    scaler = torch.amp.GradScaler("cuda")
+    # bf16 的动态范围与 fp32 相同，不需要 loss scaling（scaler 反而会干扰）
+    # SAM 分支手动做 scaling（见内循环），此时必须关掉 scaler
+    scaler = torch.amp.GradScaler(
+        "cuda", enabled=(args.amp_dtype == "fp16" and args.sam_rho <= 0))
+    if args.sam_rho > 0:
+        print(f"[SAM] ρ={args.sam_rho} adaptive={args.sam_adaptive} "
+              f"→ 每步两次前向/反向（墙钟约 1.9x）；推理权重不变")
+    if args.sam_rho > 0 and args.sam_rho > 0.5:
+        print(f"[SAM] ⚠️ ρ={args.sam_rho} 偏大，常用 0.01~0.1（Adam 家族），"
+              f"0.5 以上多用于 SGD")
     ema = EMA(model, args.ema_decay) if args.ema else None
 
     meta = {"args": vars(args), "n_params": n_params, "size_mb_fp32": size_mb,
@@ -426,32 +654,84 @@ def main():
     best = 0.0
     def score_now():
         """跑一遍 valid，返回与选优/台账相关的全套指标。"""
-        y_img, p_img, sid_img = evaluate(model, va_loader, device)
+        if WITH_VIEW:
+            y_img, p_img, sid_img, vp_img = evaluate(model, va_loader, device,
+                                                     with_view=True)
+            vp_stu = study_view_of(sid_img, vp_img)
+        else:
+            y_img, p_img, sid_img = evaluate(model, va_loader, device)
+            vp_stu = vp_valid or {}
         y_stu, p_stu = aggregate_study(y_img, p_img, sid_img)
         sid_stu = list(dict.fromkeys(sid_img))
         auc_img, _ = macro_auc(y_img, p_img)
         auc_stu, aucs_stu = macro_auc(y_stu, p_stu)
         f1_stu = macro_f1(y_stu, p_stu)
-        auc_view = (stratified_macro_auc(y_stu, p_stu, sid_stu, vp_valid, tgt_view)
-                    if vp_valid else float("nan"))
-        sc = auc_view if (args.select_by == "view" and vp_valid) else auc_stu
+        auc_view = (stratified_macro_auc(y_stu, p_stu, sid_stu, vp_stu, tgt_view)
+                    if tgt_view else float("nan"))
+        sc = auc_view if (args.select_by == "view" and tgt_view) else auc_stu
         return dict(img=auc_img, study=auc_stu, view=auc_view, f1=f1_stu,
-                    score=sc, per=aucs_stu)
+                    score=sc, per=aucs_stu,
+                    per_view=per_view_auc(y_stu, p_stu, sid_stu, vp_stu,
+                                          names=AUX_NAMES))
 
     for ep in range(args.epochs):
         model.train()
         t0, loss_sum = time.time(), 0.0
-        for it, (x, y, sids) in enumerate(tr_loader):
-            x = x.to(device, non_blocking=True)
-            y = y.to(device, non_blocking=True)
+        for it, batch in enumerate(tr_loader):
+            x = batch[0].to(device, non_blocking=True)
+            y = batch[1].to(device, non_blocking=True)
+            sids = batch[2]
+            vp = batch[3].to(device, non_blocking=True) if WITH_VIEW else None
+            if args.mixup > 0:
+                # 多标签 Mixup：标签用**并集(max)**，不用线性插值。
+                # 若用 lam*y1+(1-lam)*y2，一个只有气胸的图和一张正常的图混合后，
+                # 气胸标签会变成 0.6 —— 相当于告诉模型"这个图只有 0.6 个气胸"，
+                # 而 BCE 会把它当 0.4 的负例压，等于给所有类注入虚假负例。
+                # 用 max 则语义是"图里出现了任一来源的征象"，与"报告中正面提及"一致。
+                lam = float(np.random.beta(args.mixup, args.mixup))
+                lam = max(lam, 1.0 - lam)          # 始终以原样本为主，避免过度破坏解剖
+                perm = torch.randperm(x.size(0), device=x.device)
+                x = lam * x + (1.0 - lam) * x[perm]
+                y = torch.maximum(y, y[perm])
+            def _fwd_loss():
+                with torch.amp.autocast("cuda", dtype=AMP_DTYPE):
+                    if WITH_VIEW:
+                        # 条件化时传真实体位；只开辅助头时传 None（FiLM 保持恒等）
+                        lg, ax = model(x, vp if args.view_cond else None,
+                                       return_aux=True)
+                    else:
+                        lg, ax = model(x), None
+                    ls = (study_mil_loss(lg, y, sids, pw_t) if args.study_mil
+                          else crit(lg, y))
+                    if ax is not None and AUX_W > 0:
+                        ls = ls + AUX_W * F.cross_entropy(ax, vp)
+                return ls
+
             opt.zero_grad(set_to_none=True)
-            with torch.amp.autocast("cuda"):
-                logits = model(x)
-                loss = (study_mil_loss(logits, y, sids, pw_t) if args.study_mil
-                        else crit(logits, y))
-            scaler.scale(loss).backward()
-            scaler.step(opt)
-            scaler.update()
+            loss = _fwd_loss()
+            if args.sam_rho > 0:
+                # 手动 loss scaling：GradScaler 在一个 step 内只允许 unscale_ 一次，
+                # 而 SAM 必须两次反传，所以这里整段绕开 scaler 状态机。
+                _s = 1024.0 if args.amp_dtype == "fp16" else 1.0
+                (_s * loss).backward()
+                ps, e_w = sam_eps(list(model.parameters()), args.sam_rho,
+                                  args.sam_adaptive)
+                for p in ps:
+                    p.grad.mul_(1.0 / _s)
+                sam_shift(ps, e_w, +1.0)          # 推到最坏邻域 w + ε
+                opt.zero_grad(set_to_none=True)
+                loss2 = _fwd_loss()               # 在 w + ε 处重算
+                (_s * loss2).backward()
+                sam_shift(ps, e_w, -1.0)          # 退回 w
+                for p in ps:
+                    if p.grad is not None:
+                        p.grad.mul_(1.0 / _s)
+                opt.step()
+                loss = loss2
+            else:
+                scaler.scale(loss).backward()
+                scaler.step(opt)
+                scaler.update()
             sched.step()
             if ema is not None:
                 ema.update(model)
@@ -471,18 +751,24 @@ def main():
                 m, src = m_ema, "ema"
         auc_img, auc_stu = m["img"], m["study"]
         auc_view, f1_stu, score, aucs_stu = m["view"], m["f1"], m["score"], m["per"]
+        pv = m.get("per_view") or {}
         row = {"epoch": ep + 1, "loss": round(loss_sum / steps_per_epoch, 4),
                "lr": sched.get_last_lr()[0], "auc_image": round(auc_img, 4),
                "auc_study": round(auc_stu, 4),
-               "auc_view": round(auc_view, 4) if vp_valid else None,
+               "auc_view": round(auc_view, 4) if tgt_view else None,
+               "auc_AP": pv.get("AP"), "auc_PA": pv.get("PA"),
+               "auc_LAT": pv.get("LATERAL"), "auc_LL": pv.get("LL"),
                "select_score": round(score, 4), "weights": src,
                "f1_study@0.5": round(f1_stu, 4),
                "sec": round(time.time() - t0, 1)}
         meta["history"].append(row)
+        pv_txt = ("  ｜" + " ".join(f"{k}={v:.4f}" for k, v in pv.items())
+                  if pv else "")
         print(f"[ep{ep+1}/{args.epochs}] loss={row['loss']} "
               f"AUC图={auc_img:.4f} AUCStudy={auc_stu:.4f}"
-              + (f" AUCview加权={auc_view:.4f}" if vp_valid else "")
+              + (f" AUCview加权={auc_view:.4f}" if tgt_view else "")
               + f" F1={f1_stu:.4f}"
+              + pv_txt
               + (f" [{src}]" if ema is not None else "")
               + f" ({row['sec']}s)")
         if score >= best:  # >=：至少落一个 last 可用的权重

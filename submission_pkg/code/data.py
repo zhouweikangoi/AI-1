@@ -51,8 +51,152 @@ CLASS_IDS = list(range(1, NUM_CLASSES + 1))   # [1..10]，提交时直接用这�
 NO_FINDING_ID = 10                            # 与 1-9 互斥；AUC 上表现为"正常 vs 异常"
 ID_OFFSET = 1                                 # 内部索引 = 官方 id - 1
 
+# ---- 类名单一来源（2026-10-31）----
+# 顺序 = 内部 idx 顺序 = 官方 id − 1。依据 `00-赛题档案.md` §8.1：
+# CheXpert 12 类去掉 Fracture / LungLesion，剩 10 类。
+# ⚠️ 这两个列表是**唯一来源**：任何脚本要打类名一律 import 这里，不许再抄一份。
+# 曾经的代价：06/22/23 三个文档 + 两个 tools 脚本各抄一份错误的（十错七，
+# 且 Fracture / LungLesion 在赛题里根本不存在），把 idx1 Pneumothorax 显示成
+# Cardiomegaly、idx3 Pneumonia 显示成 Edema，直接导致"Edema 敏感"的错误结论。
+CLASS_NAMES = ["EnlargedCM", "Pneumothorax", "Consolidation", "Pneumonia", "Edema",
+               "Cardiomegaly", "Atelectasis", "LungOpacity", "PleuralEff", "NoFinding"]
+CLASS_NAMES_ZH = ["纵隔心影增大", "气胸", "肺部实变", "肺炎", "肺水肿",
+                  "心影扩大", "肺不张", "肺部阴影", "胸腔积液", "无异常发现"]
+
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+
+# ---- 归一化方案（2026-10-31 加，为 BiT-M 准备）----
+# 为什么要做成可切换：不同预训练来源对输入分布的期望不一样，喂错了会让第一层
+# 响应整体失真。BiT（Big Transfer）训练时把像素映射到 [-1,1]，即 mean=std=0.5；
+# 而 torchvision 骨干用逐通道的 ImageNet 统计量。
+# 实测同一张 valid 图（2026-10-31）：
+#     imagenet → mean −0.283, std 1.471, 范围 [−2.12, 2.64]
+#     bit      → mean −0.230, std 0.662, 范围 [−1.00, 1.00]   ← 恰好 [-1,1]
+# **缩放差 2.22×**（不是 1/0.229 = 4.37，那是系数不是倍数；别混）。
+# 此外 ImageNet 三通道均值不同（0.485/0.456/0.406），对灰度片会额外引入
+# 约 0.05 的通道间偏移 —— 而 IN-21K 的 0.5/0.5 对灰度图三通道完全对称。
+#
+# 这两个变量是**模块级可变全局**：build_train_tf / VAL_TF 在**调用时**读它们，
+# 所以必须在构造 DataLoader / 调 get_val_fast 之前调 set_norm()。
+# 训练侧由 train.py --norm 设置，推理侧由 predict.load_model 从 meta.json 恢复
+# —— 两边必须是同一个值，否则训练/推理预处理不一致，分数会无声崩掉。
+NORM_MEAN = IMAGENET_MEAN
+NORM_STD = IMAGENET_STD
+NORMS = {
+    "imagenet": (IMAGENET_MEAN, IMAGENET_STD),
+    "bit": ((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)),
+}
+
+
+def set_norm(kind: str):
+    """切换归一化方案。返回实际生效的 (mean, std) 便于打日志核对"""
+    global NORM_MEAN, NORM_STD
+    if kind not in NORMS:
+        raise ValueError(f"未知归一化方案 {kind!r}，可选 {list(NORMS)}")
+    NORM_MEAN, NORM_STD = NORMS[kind]
+    return NORM_MEAN, NORM_STD
+
+# ---- 体位（ViewPosition）编码 ----
+# 为什么需要：valid 上 AP 组 Study-AUC 只有 0.745，而 PA 有 0.873，test 主位里 AP 占 62.6%。
+# 12 个模型（换骨干/损失/分辨率/EMA/soup）AP 组全部落在 0.719–0.745，说明瓶颈不在容量，
+# 而在"同一病变在不同投照体位下的影像判据不同"（AP 是床旁便携机、仰卧、心影放大）。
+# 把体位作为显式条件喂进分类头，是唯一还没试过的结构性改动。
+#
+# 0 号位恒为 NA（未知）：train 有 1202 张、valid 39 张、test 5.7% 的 Study 为空值，
+# 另外还有 'PA LLD' 这类罕见写法（全库仅 1 张），统一归入 NA 而不是丢样本。
+VIEW_POSITIONS = ["NA", "AP", "PA", "LATERAL", "LL"]
+VIEW_TO_IDX = {v: i for i, v in enumerate(VIEW_POSITIONS)}
+
+
+def view_index(v) -> int:
+    """ViewPosition 字符串 → 索引。未知/缺失/罕见写法 → 0(NA)。
+
+    不做"以 PA 开头就归 PA"这类猜测：'PA LLD'（left lateral decubitus）在投照上
+    既不同于标准 PA 也不同于 LL，全库仅 1 张，猜错的代价大于归为未知。
+    """
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return 0
+    return VIEW_TO_IDX.get(str(v).strip().upper(), 0)
+
+
+# ---- 朝向（PatientOrientation）编码 ----
+# T3 的假设：投照朝向（立位 Erect / 卧位 Recumbent）决定心脏纵隔是否被放大、
+# 胸腔是否受重力影响，而模型若不知道朝向，就必须靠"猜"来补偿这部分几何差异。
+# 与 ViewPosition 的区别：ViewPosition 是投照方向（前后位/后前位/侧位），
+# PatientOrientation 是患者体位（立/卧）。两者相关但不相同——床旁 AP 多为卧位，
+# 立位 PA 多为体检，但 LATERAL 立卧都有。所以这是一个**新**条件信号，不是 ViewPosition 的复刻。
+#
+# 分布（官方 train，30344 图）：Erect 23651 / Recumbent 3386 / 空 3307。
+# 空值占 10.9%，统一归 NA，不丢样本（与 ViewPosition 的处理一致）。
+ORIENTATIONS = ["NA", "Recumbent", "Erect"]
+ORIENT_TO_IDX = {v: i for i, v in enumerate(ORIENTATIONS)}
+
+
+def orient_index(v) -> int:
+    """PatientOrientation → 索引。未知/缺失/罕见写法 → 0(NA)。"""
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return 0
+    return ORIENT_TO_IDX.get(str(v).strip().title(), 0)
+
+
+def aux_index(field: str, v) -> int:
+    """辅助头的标签编码器。field ∈ {"view","orient"}。"""
+    return orient_index(v) if field == "orient" else view_index(v)
+
+
+def aux_column(field: str) -> str:
+    """辅助头标签在官方 split csv 里的列名。"""
+    return "PatientOrientation" if field == "orient" else "ViewPosition"
+
+
+def aux_num_classes(field: str) -> int:
+    return len(ORIENTATIONS) if field == "orient" else len(VIEW_POSITIONS)
+
+
+# Study 主导体位的并列优先序：前位 > 侧位 > 未知。
+# 为什么需要：valid 有 44.6% 的 Study 含多个体位（绝大多数是 PA+LATERAL），
+# 而众数在 1:1 时是并列的。官方标签是 Study 级、来自报告正文的"正面提及"，
+# 而病变在前位片上更容易被描述，所以 PA+LATERAL 归 PA 比归 LATERAL 更贴近
+# 标签的生成过程；NA 排最后，避免"未知"抢走已知的 Study。
+VIEW_PRIORITY = {"AP": 0, "PA": 1, "LATERAL": 2, "LL": 3, "NA": 4}
+
+
+def dominant_view(values):
+    """一组图级体位 → Study 主导体位（众数；并列按 VIEW_PRIORITY）
+
+    这是全项目唯一的 Study 体位口径（train/eval/诊断脚本共用），
+    避免各处各写一套并列规则导致加权分布对不上。
+    """
+    vals = []
+    for v in values:
+        if v is None or (isinstance(v, float) and np.isnan(v)):
+            vals.append("NA")
+        else:
+            s = str(v).strip().upper()
+            vals.append(s if s in VIEW_TO_IDX else "NA")
+    cnt = {}
+    for v in vals:
+        cnt[v] = cnt.get(v, 0) + 1
+    return min(cnt, key=lambda v: (-cnt[v], VIEW_PRIORITY[v]))
+
+
+def study_views(sid, vp):
+    """图级体位 → {Study_id: 主导体位名}
+
+    vp 兼容两种输入（历史上缓存格式不统一，直接喂 np.str_ 会 IndexError）：
+      · int / np.integer  → 索引，按 VIEW_POSITIONS 还原
+      · str / np.str_     → 已是体位名，原样使用
+    ⚠️ 只接受**图级**体位。diag_view.py 的旧缓存存的是"Study 首图体位按 Study
+    展开"，那是 study_view 指标 bug 的源头（见 14-数据审计与体位漂移诊断.md），
+    用之前必须确认来源。
+    """
+    groups = {}
+    for s, k in zip(sid, vp):
+        name = (VIEW_POSITIONS[int(k)] if isinstance(k, (int, np.integer))
+                else str(k).strip().upper())
+        groups.setdefault(s, []).append(name)
+    return {s: dominant_view(v) for s, v in groups.items()}
 
 # 医学影像增强红线：只允许水平翻转（左右解剖近似对称），
 # 禁止垂直翻转/大角度旋转（上下方向有诊断意义），形变幅度压小。
@@ -75,7 +219,7 @@ def build_train_tf(size: int, cached: bool = False):
         transforms.RandomHorizontalFlip(0.5),
         transforms.ColorJitter(brightness=0.1, contrast=0.1),
         transforms.ToTensor(),
-        transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+        transforms.Normalize(NORM_MEAN, NORM_STD),
     ]
     return transforms.Compose(ops)
 
@@ -83,7 +227,7 @@ def build_train_tf(size: int, cached: bool = False):
 VAL_TF = lambda size: transforms.Compose([
     transforms.Resize((size, size)),
     transforms.ToTensor(),
-    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+    transforms.Normalize(NORM_MEAN, NORM_STD),
 ])
 
 
@@ -142,13 +286,16 @@ class XrayDataset(torch.utils.data.Dataset):
     """
 
     def __init__(self, root, split="train", size: int = 224,
-                 train: bool = True, cache=None):
+                 train: bool = True, cache=None, with_view: bool = False,
+                 aux_field: str = "view"):
         self.root = Path(root)
+        self.aux_field = aux_field
         self.split = split
         self.img_root = self.root / split
         if not self.img_root.is_dir():
             raise FileNotFoundError(f"缺图像目录: {self.img_root}")
         self.cache_root = Path(cache) if cache else None
+        self.with_view = with_view
 
         df = read_split_csv(self.root, split)
         has_label = "Predict_class" in df.columns
@@ -163,6 +310,7 @@ class XrayDataset(torch.utils.data.Dataset):
 
         self.rows = []      # (相对路径, study_id, label[10])
         self.subj_of = {}   # study_id → subject_id（官方提交示例首列是 Subject_id）
+        self.vps = []       # 与 rows 一一对应的体位索引（图级，不是 Study 级）
         missing = 0
         for r in df.itertuples():
             rel = Path(r.Subject_id) / r.Study_id / f"{r.Dicom_id}.jpg"
@@ -171,6 +319,8 @@ class XrayDataset(torch.utils.data.Dataset):
                 continue
             y = label_map.get(r.Study_id, np.zeros(NUM_CLASSES, np.float32))
             self.rows.append((rel, r.Study_id, y))
+            self.vps.append(aux_index(self.aux_field,
+                                     getattr(r, aux_column(self.aux_field), None)))
             self.subj_of.setdefault(r.Study_id, r.Subject_id)
         if missing:
             print(f"[data] ⚠️ {split}: {missing} 条 csv 记录找不到对应图像，已跳过")
@@ -207,17 +357,22 @@ class XrayDataset(torch.utils.data.Dataset):
     def __getitem__(self, i):
         rel, sid, y = self.rows[i]
         path = self._resolve(rel)
+        vp = self.vps[i] if self.with_view else None
         if self.fast:
             # target 传最终输入边长；见 xray_io.read_image_sized 的说明
             bgr = read_image_sized(path, target=self.size)
             if bgr is None:
                 raise RuntimeError(f"读不到 {rel}")
-            return ValFast(self.size)(bgr), torch.from_numpy(y), sid
-        img = read_image(path)
-        if img is None:
-            raise RuntimeError(f"读不到 {rel}（中文路径？必须走 xray_io.read_image）")
-        img = Image.fromarray(img[:, :, ::-1])          # BGR→RGB→PIL
-        return self.transform(img), torch.from_numpy(y), sid
+            x = ValFast(self.size)(bgr)
+        else:
+            img = read_image(path)
+            if img is None:
+                raise RuntimeError(f"读不到 {rel}（中文路径？必须走 xray_io.read_image）")
+            img = Image.fromarray(img[:, :, ::-1])          # BGR→RGB→PIL
+            x = self.transform(img)
+        if self.with_view:
+            return x, torch.from_numpy(y), sid, vp
+        return x, torch.from_numpy(y), sid
 
 
 _MEAN_T = torch.tensor(IMAGENET_MEAN, dtype=torch.float32).reshape(3, 1, 1)
@@ -256,20 +411,41 @@ class FastAug:
     """
 
     def __init__(self, size: int, src_size: int = 320, train: bool = True,
-                 strong: bool = False):
+                 strong: bool = False, pad: bool = False, crop_lo=None):
         self.size = size
         self.src = src_size
         self.train = train
         self.strong = strong
+        self.pad = pad
         # 常规：裁 85~100%、对比度/亮度 ±10%
         # 强增强（strong）：裁 75~100%、旋转 ±8°、随机擦除 15%、对比度/亮度 ±20%
         #   依据：v1（320px/15 轮/弱增强）第 5 轮见顶后 loss 继续降而 AUC 掉，
         #   是过拟合而非欠拟合，需要的是正则而非更多轮数。
-        self.crop_lo = 0.75 if strong else 0.85
+        # pad 模式（2026-11-01 新增，见 47 号 §3）：**不裁**，整图缩到 88~100%
+        #   随机贴到 s×s 画布上。
+        #   ❌ 2026-11-02 02:10 判死（台账 §59）：320 −0.0114、384 −0.0048。
+        #   逐轮曲线显示 pad 在 ep1 反而领先 +0.009，但 ep5 后被 crop 反超 ——
+        #   不是"修好了一致性缺陷"，而是**删掉了一个真在起作用的正则项**。
+        #   结论：随机放大（zoom-in）提高上限，pad 降低上限。默认不开。
+        # crop_lo（2026-11-02 新增）：把裁剪下限做成可调单因子。
+        #   遗留数据：pad(=不放大) < crop 0.85(=放大 1.00~1.08) → 上限随放大单调上升？
+        #   这条梯度正是要验证的，故给 --crop-lo 而非再写一个布尔开关。
+        self.crop_lo = crop_lo if crop_lo is not None else (0.75 if strong else 0.85)
         self.jitter = 0.2 if strong else 0.1
+        self.pad_lo = 0.88
 
     def __call__(self, im: np.ndarray) -> torch.Tensor:
         s = self.size
+        if self.train and self.pad:
+            # 整图 → 缩小到 tw×tw → 随机贴到 s×s 黑画布（胸片四周本就是黑的，物理合理）
+            tw = int(round(s * np.random.uniform(self.pad_lo, 1.0)))
+            tw = max(8, min(tw, s))
+            small = cv2.resize(im, (tw, tw), interpolation=cv2.INTER_LINEAR)
+            out = np.zeros((s, s, 3), np.uint8)
+            dy = np.random.randint(0, s - tw + 1)
+            dx = np.random.randint(0, s - tw + 1)
+            out[dy:dy + tw, dx:dx + tw] = small
+            return self._post(out)
         if self.train:
             side = int(round(self.src * np.sqrt(np.random.uniform(self.crop_lo, 1.0))))
             side = max(1, min(side, self.src))
@@ -277,6 +453,11 @@ class FastAug:
             x0 = np.random.randint(0, self.src - side + 1)
             im = im[y0:y0 + side, x0:x0 + side]
         out = cv2.resize(im, (s, s), interpolation=cv2.INTER_LINEAR)
+        return self._post(out)
+
+    def _post(self, out: np.ndarray) -> torch.Tensor:
+        """几何定稿之后的共用尾部：旋转(strong) → 翻转 → 强度 LUT → 擦除(strong) → 归一化"""
+        s = self.size
         if self.train:
             if self.strong and np.random.random() < 0.5:
                 ang = np.random.uniform(-8.0, 8.0)
@@ -309,27 +490,62 @@ class PackDataset(torch.utils.data.Dataset):
     """
 
     def __init__(self, pack_root, split="train", size: int = 224, train: bool = True,
-                 strong: bool = False):
+                 strong: bool = False, pad: bool = False, data_root=None,
+                 crop_lo=None,
+                 with_view: bool = False, row_subset=None, aux_field: str = "view"):
+        """row_subset : 行号数组，配合交叉验证用。
+
+        只影响"哪些行参与"，npz/memmap 仍是全量（8.7GB 不能为每个 fold 复制一份）。
+        rows 里存的是**原始数组下标**，所以 __getitem__ 的 arr[ii] 天然正确。
+        """
         self.root = Path(pack_root)
         self.split = split
+        self.with_view = with_view
         npy = self.root / f"{split}.npy"
         idxf = self.root / f"{split}_index.csv"
         if not npy.exists() or not idxf.exists():
             raise FileNotFoundError(
                 f"缺打包文件 {npy} / {idxf}，先跑 tools/pack_npy.py")
         self.arr = np.load(npy, mmap_mode="r")
-        idx = pd.read_csv(idxf, encoding="utf-8-sig", keep_default_na=False,
-                          dtype={"Subject_id": str, "Study_id": str,
-                                 "Predict_class": str})
-        assert len(idx) == len(self.arr), f"索引 {len(idx)} 与数组 {len(self.arr)} 不一致"
-        self.rows = [(i, sid, parse_labels(pc) if pc else
+        full = pd.read_csv(idxf, encoding="utf-8-sig", keep_default_na=False,
+                           dtype={"Subject_id": str, "Study_id": str,
+                                  "Predict_class": str})
+        assert len(full) == len(self.arr), f"索引 {len(full)} 与数组 {len(self.arr)} 不一致"
+        if row_subset is not None:
+            pos = np.asarray(row_subset, dtype=np.int64)
+            if pos.max(initial=-1) >= len(full) or pos.min(initial=0) < 0:
+                raise IndexError(f"row_subset 越界（有效范围 0..{len(full)-1}）")
+            idx = full.iloc[pos].reset_index(drop=True)
+        else:
+            pos = np.arange(len(full))
+            idx = full
+        self.rows = [(int(p), sid, parse_labels(pc) if pc else
                       np.zeros(NUM_CLASSES, np.float32))
-                     for i, sid, pc in zip(range(len(idx)), idx.Study_id,
-                                           idx.Predict_class)]
+                     for p, sid, pc in zip(pos, idx.Study_id, idx.Predict_class)]
         self.subj_of = dict(zip(idx.Study_id, idx.Subject_id))
         self.study_ids = list(dict.fromkeys(idx.Study_id))
         self.transform = FastAug(size, src_size=self.arr.shape[1], train=train,
-                                 strong=strong)
+                                 strong=strong, pad=pad, crop_lo=crop_lo)
+
+        # 体位：pack 索引里只有 Subject/Study/标签，没有 ViewPosition，所以回原始 csv 取。
+        # 两者必须严格同序（pack_npy.py 就是按 csv 原序遍历写盘的），这里断言一次，
+        # 避免哪天打包脚本改了顺序而体位被静默错配——那会让整个条件化实验得出假结论。
+        self.vps = None
+        if with_view:
+            if data_root is None:
+                raise ValueError("with_view=True 需要 data_root（pack 索引无体位列）")
+            raw = pd.read_csv(f"{Path(data_root) / (split + '.csv')}",
+                              encoding="utf-8-sig", dtype=str)
+            if len(raw) != len(full):
+                raise RuntimeError(f"pack 索引 {len(full)} 行 vs 原始 csv {len(raw)} 行不一致")
+            if not (raw.Study_id.values == full.Study_id.values).all():
+                raise RuntimeError("pack 索引与原始 csv 的 Study 序列不一致，"
+                                   "先重跑 tools/pack_npy.py 再开条件化训练")
+            # 保持全长：__getitem__ 用原始下标 ii 取，子集化会让体位错配
+            col = aux_column(aux_field)
+            if col not in raw.columns:
+                raise KeyError(f"原始 csv 缺 {col} 列，无法开 {aux_field} 辅助头")
+            self.vps = [aux_index(aux_field, v) for v in raw[col]]
 
     @property
     def labels(self) -> np.ndarray:
@@ -345,7 +561,10 @@ class PackDataset(torch.utils.data.Dataset):
     def __getitem__(self, i):
         ii, sid, y = self.rows[i]
         img = np.asarray(self.arr[ii])          # memmap → 实数组（RGB）
-        return self.transform(img), torch.from_numpy(y), sid
+        x = self.transform(img)
+        if self.with_view:
+            return x, torch.from_numpy(y), sid, self.vps[ii]
+        return x, torch.from_numpy(y), sid
 
     # ⚠️ memmap 不能被 pickle 到子进程（会把 8.7GB 数据塞进管道 → "pickle data truncated"）。
     # 正确做法：子进程里重新 open 一次自己的 memmap。
@@ -420,9 +639,92 @@ def _worker_init(_worker_id):
         pass
 
 
+def view_match_weights(data_root, sids, train_split="train", target_split="test",
+                       keep_na=True, verbose=True):
+    """按 target_split 的 **Study 级主导体位构成** 给每张训练图算采样权重。
+
+    与 `view_weight`（手工填 `{"AP": 1.6}`，由图级占比乘系数）的区别：
+    这里解的是「重采样后 Study 级构成 = test 的 Study 级构成」这个方程。
+
+    推导：设训练图中 Study s 有 n_s 张图。按图权重 w 重采样时，Study s 的出现
+    次数正比于 w_s·n_s，要让它正比于目标倍率 r[v_s] = target[v_s]/cur[v_s]，
+    需 w_s ∝ r[v_s]/n_s。Study 内每张图同权。
+
+    sids : 与训练集逐图对齐的 Study id 序列（取自 tr.rows）
+    返回 : (weights[np.float64], info[dict])
+
+    ⚠️ keep_na=True 时 NA 不动（权重 1.0）。test 的 NA 占 5.8%、train 3.4%，
+    差 2.4pp 影响很小，而 NA 的 Study 主导体位本身是缺失值，不值得为它放大采样。
+
+    ⛔ target_split="test" 会被直接拒绝：拿测试集的体位构成当采样权重，属于
+    规则第 5 条「不得用测试集估计...类 别先验」/「任何参数拟合」。允许的目标
+    只有本地的 train/valid。
+    """
+    if target_split == "test":
+        raise SystemExit(
+            "⛔ 禁止按 test 的体位构成重采样：这是把测试集统计量拟合进训练参数，\n"
+            "   违反参赛规则第 5 条（不得用测试集估计类别先验 / 任何参数拟合），\n"
+            "   严重档为「取消本届成绩并公示」。若目的是理解 gap，用 tools/view_shift.py\n"
+            "   做事后诊断，不要把结论回流到训练。")
+    tgt = pd.read_csv(f"{data_root}/{target_split}.csv",
+                      encoding="utf-8-sig", dtype=str)
+    trn = pd.read_csv(f"{data_root}/{train_split}.csv",
+                      encoding="utf-8-sig", dtype=str)
+
+    def study_share(df):
+        g = df.groupby("Study_id").ViewPosition.agg(list).map(dominant_view)
+        return g, g.value_counts(normalize=True).to_dict()
+
+    _, tgt_share = study_share(tgt)
+    tr_study_view, cur_share = study_share(trn)
+
+    # 训练集每个 Study 的图数（按 sids 实到张数算，不用 CSV 全量，兼容 --fold 子集）
+    n_img = {}
+    for s in sids:
+        n_img[s] = n_img.get(s, 0) + 1
+
+    ratio = {v: (tgt_share.get(v, 0.0) / cur_share[v])
+             for v in cur_share if cur_share[v] > 0}
+    w_each = {}
+    for s, n in n_img.items():
+        v = tr_study_view.get(s, "NA")
+        if keep_na and v == "NA":
+            r = 1.0
+        else:
+            r = ratio.get(v, 1.0)
+        w_each[s] = r / n
+
+    w = np.array([w_each[s] for s in sids], np.float64)
+    m = w.mean()
+    if m > 0:
+        w = w / m
+
+    info = {"cur_share": cur_share, "target_share": tgt_share, "ratio": ratio,
+            "n_img": n_img, "w_each": w_each}
+    if verbose:
+        print("[采样] 按 Study 构成对齐 " + target_split + "：")
+        print(f"  {'体位':<9}{'train':>8}{'test':>8}{'倍率':>8}{'Study数':>9}{'图数':>8}")
+        for v in sorted(cur_share, key=lambda x: -cur_share[x]):
+            ns = sum(1 for s in n_img if tr_study_view.get(s, "NA") == v)
+            print(f"  {v:<9}{cur_share[v]:>7.3f}{tgt_share.get(v,0):>8.3f}"
+                  f"{ratio.get(v,1.0):>8.3f}{ns:>9}{sum(n_img[s] for s in n_img if tr_study_view.get(s,'NA')==v):>8}")
+        # 期望重采样后的 Study 构成：Study s 被采次数 ∝ n_s·w_s ∝ r[v_s]
+        # （打印要按 n·w 加权，不能按 1/n 加权，否则会虚假放大单图 Study 占比）
+        tot = sum(n_img[s] * w_each[s] for s in w_each)
+        exp = {}
+        for s, ww in w_each.items():
+            v = tr_study_view.get(s, "NA")
+            exp[v] = exp.get(v, 0.0) + n_img[s] * ww / tot
+        print("  重采样后 Study 构成 ≈ " +
+              " ".join(f"{v}={exp[v]:.3f}" for v in sorted(exp, key=lambda x: -exp[x])))
+    return w, info
+
+
 def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   cache=None, splits=("train", "valid"), pack=None,
-                  strong=False, view_weight=None):
+                  strong=False, pad=False, view_weight=None, with_view=False,
+                  row_subsets=None, view_match=None, crop_lo=None,
+                  aux_field: str = "view"):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
     pack 优先：给了 --pack 就走 memmap，速度差一个数量级（见 PackDataset 注释）。
@@ -436,16 +738,32 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
         PA/LATERAL 严重欠采样（直接按 63.8% 对齐需要 ×2.64，太激进）。
     """
     if pack:
-        tr = PackDataset(pack, splits[0], size, train=True, strong=strong)
-        va = PackDataset(pack, splits[1], size, train=False)
+        tr_sub, va_sub = row_subsets if row_subsets else (None, None)
+        tr = PackDataset(pack, splits[0], size, train=True, strong=strong,
+                         pad=pad, data_root=data_root, with_view=with_view,
+                         row_subset=tr_sub, crop_lo=crop_lo, aux_field=aux_field)
+        va = PackDataset(pack, splits[1], size, train=False,
+                         data_root=data_root, with_view=with_view,
+                         row_subset=va_sub, aux_field=aux_field)
     else:
-        tr = XrayDataset(data_root, splits[0], size, train=True, cache=cache)
-        va = XrayDataset(data_root, splits[1], size, train=False, cache=cache)
+        tr = XrayDataset(data_root, splits[0], size, train=True, cache=cache,
+                         with_view=with_view, aux_field=aux_field)
+        va = XrayDataset(data_root, splits[1], size, train=False, cache=cache,
+                         with_view=with_view, aux_field=aux_field)
     common = dict(batch_size=batch_size, num_workers=workers,
                   persistent_workers=workers > 0, pin_memory=True,
                   prefetch_factor=4 if workers > 0 else None,
                   worker_init_fn=_worker_init if workers > 0 else None)
-    if view_weight:
+    if view_match:
+        # 按目标 split 的 Study 构成重采样（与 view_weight 互斥，见 view_match_weights）
+        assert not view_weight, "view-match 与 view-weight 只能选一个"
+        w, _info = view_match_weights(data_root, [s for _, s, *_ in tr.rows],
+                                      train_split=splits[0], target_split=view_match)
+        sampler = torch.utils.data.WeightedRandomSampler(
+            torch.as_tensor(w), num_samples=len(tr), replacement=True)
+        tr_loader = torch.utils.data.DataLoader(tr, sampler=sampler,
+                                                drop_last=False, **common)
+    elif view_weight:
         df = pd.read_csv(f"{data_root}/{splits[0]}.csv",
                          encoding="utf-8-sig", dtype=str)
         vp = df.groupby("Study_id").ViewPosition.agg(

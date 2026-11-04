@@ -139,12 +139,23 @@ def main():
                          "100 张样本里是否存在'某 Study 图不全'→ 这类 Study 的均值天然对不上，"
                          "应单独标注而不是计为不一致")
     ap.add_argument("--atol", type=float, default=1e-3, help="官方容差 1e-3")
+    ap.add_argument("--sizes", default=None,
+                    help="覆盖推理尺寸，必须与生成 submission 时的 predict.py --sizes "
+                         "**完全一致**，否则按不同通路重算会判不一致")
     args = ap.parse_args()
 
     torch = __import__("torch")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp = args.precision == "fp16" and device.type == "cuda"
     models, sizes, metas, device = load_models(args.ckpt, device, amp=amp)
+    if args.sizes:
+        want = [int(x) for x in str(args.sizes).replace(",", " ").split()]
+        if len(want) == 1:
+            want = want * len(models)
+        if len(want) != len(models):
+            raise SystemExit(f"--sizes 给了 {len(want)} 个，但模型有 {len(models)} 个")
+        print(f"[覆盖] 推理尺寸 {sizes} → {want}（权重不变）")
+        sizes = want
     print(f"[配置] ckpt={args.ckpt}（{len(models)} 个模型） size={sizes} precision={args.precision} "
           f"device={device} rounds={args.rounds}")
     print(f"[提示] submission.csv 必须由**同一精度**生成（predict.py "
