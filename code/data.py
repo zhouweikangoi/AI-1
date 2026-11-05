@@ -492,15 +492,21 @@ class PackDataset(torch.utils.data.Dataset):
     def __init__(self, pack_root, split="train", size: int = 224, train: bool = True,
                  strong: bool = False, pad: bool = False, data_root=None,
                  crop_lo=None,
-                 with_view: bool = False, row_subset=None, aux_field: str = "view"):
+                 with_view: bool = False, row_subset=None, aux_field: str = "view",
+                 soft=None):
         """row_subset : 行号数组，配合交叉验证用。
 
         只影响"哪些行参与"，npz/memmap 仍是全量（8.7GB 不能为每个 fold 复制一份）。
         rows 里存的是**原始数组下标**，所以 __getitem__ 的 arr[ii] 天然正确。
+
+        soft : (N, 10) float32 教师软标签，按**原始数组下标**索引（= train.csv 有效行号）。
+            由 tools/gen_soft_labels.py 生成。给了就把 soft[ii] 追加为返回元组末位。
+            用末位而不是固定位置，是为了不打断既有 (x, y, sid[, vp]) 的解包约定。
         """
         self.root = Path(pack_root)
         self.split = split
         self.with_view = with_view
+        self.soft = soft
         npy = self.root / f"{split}.npy"
         idxf = self.root / f"{split}_index.csv"
         if not npy.exists() or not idxf.exists():
@@ -563,8 +569,12 @@ class PackDataset(torch.utils.data.Dataset):
         img = np.asarray(self.arr[ii])          # memmap → 实数组（RGB）
         x = self.transform(img)
         if self.with_view:
-            return x, torch.from_numpy(y), sid, self.vps[ii]
-        return x, torch.from_numpy(y), sid
+            out = (x, torch.from_numpy(y), sid, self.vps[ii])
+        else:
+            out = (x, torch.from_numpy(y), sid)
+        if self.soft is not None:
+            out = out + (torch.from_numpy(self.soft[ii]),)
+        return out
 
     # ⚠️ memmap 不能被 pickle 到子进程（会把 8.7GB 数据塞进管道 → "pickle data truncated"）。
     # 正确做法：子进程里重新 open 一次自己的 memmap。
@@ -724,7 +734,7 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
                   cache=None, splits=("train", "valid"), pack=None,
                   strong=False, pad=False, view_weight=None, with_view=False,
                   row_subsets=None, view_match=None, crop_lo=None,
-                  aux_field: str = "view"):
+                  aux_field: str = "view", soft=None):
     """返回 (tr_ds, va_ds, tr_loader, va_loader)
 
     pack 优先：给了 --pack 就走 memmap，速度差一个数量级（见 PackDataset 注释）。
@@ -741,7 +751,8 @@ def build_loaders(data_root, size=224, batch_size=32, workers=0,
         tr_sub, va_sub = row_subsets if row_subsets else (None, None)
         tr = PackDataset(pack, splits[0], size, train=True, strong=strong,
                          pad=pad, data_root=data_root, with_view=with_view,
-                         row_subset=tr_sub, crop_lo=crop_lo, aux_field=aux_field)
+                         row_subset=tr_sub, crop_lo=crop_lo, aux_field=aux_field,
+                         soft=soft)
         va = PackDataset(pack, splits[1], size, train=False,
                          data_root=data_root, with_view=with_view,
                          row_subset=va_sub, aux_field=aux_field)

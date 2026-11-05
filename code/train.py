@@ -461,6 +461,15 @@ def main():
                          "（等价把像素映射到 [-1,1]），BiT-M 权重的原生预处理。"
                          "换预训练来源时这里必须一起换，否则第一层响应失真。"
                          "该值会写进 meta.json，推理侧自动恢复")
+    ap.add_argument("--soft-label", default=None,
+                    help="教师软标签 .npz（tools/gen_soft_labels.py 产物）。给了就做知识蒸馏："
+                         "loss = α·原损失(硬标签) + (1-α)·BCE(软标签)。"
+                         "软标签按 train.csv 有效行号索引，要求 --pack 的索引与之同序。"
+                         "合规：教师只是训练期的监督信号来源，不进推理、不占 500MB，"
+                         "且教师本身也是赛方训练集上训出来的，无外部信息")
+    ap.add_argument("--kd-alpha", type=float, default=0.5,
+                    help="蒸馏时硬标签损失权重 α（软标签权重 = 1-α）。"
+                         "0.5 是常见起点；α=1 等于关掉蒸馏")
     args = ap.parse_args()
     if args.aux_orient > 0 and args.aux_view > 0:
         raise SystemExit("--aux-orient 与 --aux-view 互斥：一个辅助头只能有一种标签。"
@@ -477,6 +486,17 @@ def main():
             "⛔ --view-match test 被拒绝：按测试集体位构成重采样 = 把测试集统计量\n"
             "   拟合进训练参数，违反规则第 5 条，严重档为「取消本届成绩并公示」。\n"
             "   本地合规的替代：--view-match valid（或 train），或 tools/view_shift.py 做事后诊断。")
+
+    if args.soft_label:
+        if not args.pack:
+            raise SystemExit("--soft-label 需要 --pack（软标签按打包数组的行下标索引）")
+        if args.study_mil:
+            raise SystemExit("--soft-label 与 --study-mil 互斥（软标签是图级，MIL 是 Study 级损失）")
+        if args.mixup > 0:
+            raise SystemExit("--soft-label 与 --mixup 互斥：混合后软标签也该按同样 lam 混合，"
+                             "当前实现没有做，静默不混合会学到错配的监督信号")
+        if not (0.0 < args.kd_alpha <= 1.0):
+            raise SystemExit("--kd-alpha 必须在 (0, 1] 之间")
 
     seed_all(args.seed)
     from data import set_norm
@@ -531,6 +551,16 @@ def main():
     AUX_NAMES = ORIENTATIONS if AUX_FIELD == "orient" else VIEW_POSITIONS
     AUX_W = args.aux_orient if args.aux_orient > 0 else args.aux_view
 
+    # 蒸馏：软标签按**原始数组下标**（= train.csv 有效行号）取，与 fold 子集天然兼容。
+    soft_arr = None
+    if args.soft_label:
+        _sz = np.load(args.soft_label)
+        soft_arr = _sz["probs"].astype(np.float32)
+        print(f"[蒸馏] 软标签 {args.soft_label}  shape={soft_arr.shape}  "
+              f"α(硬)={args.kd_alpha}  软权重={1-args.kd_alpha:.2f}")
+        if soft_arr.shape[1] != 10:
+            raise SystemExit(f"软标签类别数 {soft_arr.shape[1]} ≠ 10")
+
     tr_ds, va_ds, tr_loader, va_loader = build_loaders(
         args.data_root, size=args.img_size, batch_size=args.batch_size,
         workers=args.workers, cache=args.cache, pack=args.pack,
@@ -539,7 +569,8 @@ def main():
         view_match=args.view_match,
         # 只要模型要用体位（条件化）或要预测体位/朝向（辅助损失），管线就得带上这一列
         with_view=bool(args.view_cond or args.aux_view > 0 or args.aux_orient > 0),
-        row_subsets=row_subsets, splits=splits, aux_field=AUX_FIELD)
+        row_subsets=row_subsets, splits=splits, aux_field=AUX_FIELD,
+        soft=soft_arr)
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
           f"验证 {len(va_ds)} 图 / {va_ds.n_study} Study")
 
@@ -682,6 +713,9 @@ def main():
             y = batch[1].to(device, non_blocking=True)
             sids = batch[2]
             vp = batch[3].to(device, non_blocking=True) if WITH_VIEW else None
+            # 软标签永远是元组末位（PackDataset 保证），避免与 vp 抢位置
+            soft = (batch[-1].to(device, non_blocking=True)
+                    if soft_arr is not None else None)
             if args.mixup > 0:
                 # 多标签 Mixup：标签用**并集(max)**，不用线性插值。
                 # 若用 lam*y1+(1-lam)*y2，一个只有气胸的图和一张正常的图混合后，
@@ -703,6 +737,13 @@ def main():
                         lg, ax = model(x), None
                     ls = (study_mil_loss(lg, y, sids, pw_t) if args.study_mil
                           else crit(lg, y))
+                    if soft is not None:
+                        # 知识蒸馏：硬标签项保留（防止学生被教师的系统性偏差带偏），
+                        # 软标签项用同一 logits 做 BCE —— 教师输出已是 sigmoid 概率，
+                        # 直接当 [0,1] 软目标即可，不需要温度。
+                        ls = (args.kd_alpha * ls
+                              + (1.0 - args.kd_alpha)
+                              * F.binary_cross_entropy_with_logits(lg.float(), soft))
                     if ax is not None and AUX_W > 0:
                         ls = ls + AUX_W * F.cross_entropy(ax, vp)
                 return ls
