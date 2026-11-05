@@ -69,3 +69,7 @@ runs/audit/quality_*.csv
 # ===== 打包 staging（含 429MB 权重副本，产物不入库；zip 本身已被 *.zip 忽略）=====
 打包/
 # 注：submission_pkg/model/ 下只需入库 meta.json；best.pt 已被全局 *.pt 规则忽略
+
+# ===== 逐位重建的隔离目录与临时产物（每次跑都会覆盖）=====
+runs/_verify_iso/
+runs/_verify_repro.csv
