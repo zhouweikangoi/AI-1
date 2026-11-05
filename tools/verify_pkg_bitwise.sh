@@ -7,13 +7,13 @@
 # 为什么要隔离：确保重建只依赖包内文件，不偷偷用到仓库 code/ 或仓库权重。
 #
 # 用法
-#   bash tools/verify_pkg_bitwise.sh "打包/队伍名_最终提交材料"
+#   bash tools/verify_pkg_bitwise.sh "打包/重邮317_最终提交材料"
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # Git Bash 的 pwd 给 /e/... 形态，Python 会当相对路径。统一用 Windows 形态绝对路径。
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 
-PKG="${1:-打包/队伍名_最终提交材料}"
+PKG="${1:-打包/重邮317_最终提交材料}"
 [ -d "$PKG/code" ] || { echo "!!! 找不到 $PKG/code"; exit 1; }
 PKGABS="$(cd "$PKG" && { pwd -W 2>/dev/null || pwd; })"
 
