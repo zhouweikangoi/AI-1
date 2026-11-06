@@ -72,10 +72,16 @@ def main():
                     help="覆盖推理尺寸，如 '320,448'（按成员顺序）。只改输入尺寸不改权重。"
                          "2026-11-02：v31 训练 384 → 推理 448 在 valid 上 0.8050 > 0.8043，"
                          "且是四点定出的**单峰**（512 掉回 0.7999），不是两点外推")
+    ap.add_argument("--allow-four", action="store_true",
+                    help="允许 4 个成员。默认禁止，因为原实现假定「4 个以上推理延迟超 100ms 红线」。"
+                         "2026-11-06 实测 4 成员（320/320/512/448）均值 69.5ms、P95 78.1ms、"
+                         "最慢 82.4ms，该假定被证伪，故开此开关。开启后仍由 cost.py 实测把关")
     a = ap.parse_args()
 
-    if not (2 <= len(a.members) <= 3):
-        raise SystemExit("成员数必须是 2 或 3（4 个以上推理延迟超 100ms 红线）")
+    if not (2 <= len(a.members) <= 4):
+        raise SystemExit("成员数必须是 2~4")
+    if len(a.members) == 4 and not a.allow_four:
+        raise SystemExit("4 个成员需显式 --allow-four（默认禁止，理由见 --help）")
     if len(set(a.members)) != len(a.members):
         raise SystemExit("成员重复")
 
