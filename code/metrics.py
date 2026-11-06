@@ -39,8 +39,17 @@ def macro_f1(y_true: np.ndarray, y_score: np.ndarray, thresh: float = 0.5):
 
 
 def aggregate_study(y_true, y_score, study_ids):
-    """同 Study 多图的概率取 mean（官方按 Study_id 评分；规则未明，默认 mean，
-    待官方群确认后可改 max 对比）"""
+    """同 Study 多图的概率取 mean（官方按 Study_id 评分）。
+
+    聚合方式已在 2026-11-06 实测对比（118 号），valid 859 Study / 多图占 54.5%：
+        mean    0.813429   <- 现行，最优
+        median  0.813672   (+0.0002，四成员下只剩 +0.00005，不可复现)
+        top2    0.812889   (-0.0005)
+        gmean   0.812165   (-0.0013)
+        max     0.810775   (-0.0027)
+    结论：mean 保持。原文那行「待官方群确认后可改 max 对比」的 TODO 已完成，
+    max 方向明确更差，不要再试。
+    """
     import pandas as pd
     df = pd.DataFrame(y_score, columns=[f"p{k}" for k in range(y_score.shape[1])])
     df["sid"] = study_ids
