@@ -83,7 +83,14 @@ def main():
     if len(a.members) == 4 and not a.allow_four:
         raise SystemExit("4 个成员需显式 --allow-four（默认禁止，理由见 --help）")
     if len(set(a.members)) != len(a.members):
-        raise SystemExit("成员重复")
+        # 2026-11-07：允许「同一权重 + 不同解码尺寸」作为两个成员（FixRes 外推组合）。
+        # 这不是重复计数：predict.py 会为两个尺寸各建一份模型，概率确实不同；
+        # 且规则第 8 条的 500MB 口径是「按实际加载去重后总和」，同一 best.pt
+        # 只计一次，体积不增加。必须配 --sizes，否则同权重同尺寸重复无意义。
+        if not a.sizes:
+            raise SystemExit("成员重复但未给 --sizes（同权重同尺寸重复无意义）")
+        print("  ⚠️ 重复成员：同一权重按 --sizes 换解码尺寸；"
+              "规则第 8 条按实际加载去重计体积，不增加 500MB 占用")
 
     infos = [member_info(t) for t in a.members]
     print("=== 成员 ===")

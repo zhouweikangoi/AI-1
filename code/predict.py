@@ -56,13 +56,28 @@ def load_model(ckpt: Path, device=None, amp: bool = True):
     print(f"[归一化] {ma.get('norm', 'imagenet')} | mean={_nm} std={_ns}")
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = replace_head(build_model(ma["model"], False), ma["model"])
-    if ma.get("view_cond"):
-        # 体位条件化模型：结构与训练侧同源（model.add_view_cond），参数名不变，
-        # 所以 ckpt 仍能直接 load_state_dict（含 view_emb/view_film 两项）
+    if ma.get("view_cond") or ma.get("aux_view") or ma.get("adv_view"):
+        # 体位条件化 / 体位辅助头 / 体位对抗：三者共用 ViewCondNet 结构
+        #（view_emb / view_film / aux_head），参数名不变，ckpt 可逐位直接 load。
+        # 注意：aux_view 或 adv_view 单独开启时也必须走这里，否则 state_dict
+        # 会多出 aux_head.* 而 strict 加载失败——这是 2026-11-08 修的一个旧洞。
         from model import add_view_cond
         model = add_view_cond(model, n_view=len(VIEW_POSITIONS),
                               emb=int(ma.get("view_emb", 64)),
-                              aux_view=bool(ma.get("aux_view", False)))
+                              aux_view=bool(ma.get("aux_view", False)
+                                            or float(ma.get("adv_view", 0) or 0) > 0),
+                              adv=float(ma.get("adv_view", 0) or 0))
+    elif ma.get("rel_layer"):
+        # 类别关系层：结构与训练侧同源（model.add_rel_layer），只多一个 rel_w。
+        # init_scale 对推理无意义（W 由 ckpt 覆盖），传 0 以免消耗随机数。
+        from model import add_rel_layer
+        model = add_rel_layer(model, init_scale=0.0)
+    elif float(ma.get("rec_weight", 0) or 0) > 0:
+        # 重建辅助解码器：结构与训练侧同源（model.add_rec_decoder），多出 decoder.*。
+        # 推理时 forward 不传 return_aux，解码器不参与计算，但参数必须在，
+        # 否则 strict 加载失败。
+        from model import add_rec_decoder
+        model = add_rec_decoder(model, channels=int(ma.get("rec_channels", 128)))
     model = model.to(device)
     model.load_state_dict(
         torch.load(ckpt, map_location=device, weights_only=True))

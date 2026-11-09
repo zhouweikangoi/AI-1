@@ -15,6 +15,7 @@ tag 区分，meta.json 记录全部超参——台账（06-实验台账.md）与
 """
 import argparse
 import json
+import math
 import random
 import time
 from pathlib import Path
@@ -34,7 +35,7 @@ from data import (NUM_CLASSES, ORIENTATIONS, VIEW_POSITIONS,
 # 的原生训练用 bf16/fp32，用 fp16 可能压住排序能力。由 --amp-dtype 设置。
 AMP_DTYPE = torch.float16
 from metrics import aggregate_study, macro_auc, macro_f1
-from model import HEADS, add_view_cond, build_model, replace_head
+from model import HEADS, add_view_cond, build_model, gray_target, replace_head
 
 
 class StudyBatchSampler:
@@ -416,6 +417,10 @@ def main():
     ap.add_argument("--ema-decay", type=float, default=0.999)
     ap.add_argument("--save-last", type=int, default=0,
                     help="保留最近 K 轮权重为 epNN.pt，供预测级集成（0=不保留）")
+    ap.add_argument("--label-smoothing", type=float, default=0.0, metavar="E",
+                    help="二值标签平滑：y' = y*(1-E) + 0.5*E。2026-11-06 新增，"
+                         "针对赛方 Predict_class 里噪声标签（CheXpert 系 '0 混未提及'）。"
+                         "0=关闭。BCE/Study-MIL 都支持连续目标。")
     ap.add_argument("--loss", choices=["bce", "focal", "auc"], default="bce",
                     help="训练目标：bce（历史默认）/ focal（压低易样本）/ "
                          "auc（BCE + 成对排序，直接优化 AUC）")
@@ -432,9 +437,41 @@ def main():
                          "动机：AP 组 Study-AUC 0.745 vs PA 0.873，而 test 里 AP 占 62.6%%，"
                          "12 个模型在 AP 组全撞 0.719–0.745 的窄带")
     ap.add_argument("--view-emb", type=int, default=64, help="体位 embedding 维度")
+    ap.add_argument("--drop-path", type=float, default=None, metavar="P",
+                    help="随机深度最大 stage 概率。默认 None = 框架默认（torchvision "
+                         "ConvNeXt 自带 0.1，逐 stage 0.006→0.1）。已核对：该参数不改变 "
+                         "state_dict 的 key 与形状，strict=True 可交叉加载、eval 输出逐位"
+                         "相同 → 推理端零改动。68 个历史 run 全部用的默认 0.1")
+    ap.add_argument("--rel-layer", action="store_true",
+                    help="类别关系层：logits' = logits + sigmoid(logits)@W.T，W 是 "
+                         "10x10 且零初始化（起点 ≡ 不加）。动机：c8 是唯一"
+                         "「既真弱又测得准」的类，其信息半个挂在 c4 上（条件共现 0.499）")
+    ap.add_argument("--rel-init", type=float, default=0.0,
+                    help="rel_w 的随机初始化尺度（默认 0=零初始化，恒等起点）")
+    ap.add_argument("--rel-lr", type=float, default=None,
+                    help="rel_w 单独学习率；缺省 = 主 lr 的 10 倍（W 量级 0.1~1，"
+                         "2e-4 太慢）")
+    ap.add_argument("--rec-weight", type=float, default=0.0,
+                    help="重建辅助解码器的 MSE 损失权重（0=关闭）。自监督：只用官方 "
+                         "train 的图本身，把最后一层特征重建回 1/4 分辨率灰度图。"
+                         "动机见 model.RecNet；文献 DEEPNOID 报 AP +0.0179")
+    ap.add_argument("--rec-channels", type=int, default=128,
+                    help="重建解码器最宽通道数（默认 128，约 195k 参数）")
     ap.add_argument("--aux-view", type=float, default=0.0,
                     help="体位辅助分类损失权重（0=关闭）。用主特征额外预测体位，"
                          "逼迫骨干编码投照几何信息；该头推理时丢弃，不需要外部体位输入")
+    ap.add_argument("--adv-view", type=float, default=0.0,
+                    help="★ 体位对抗去偏置的权重（0=关闭）。>0 时建体位辅助头，但梯度经"
+                         "梯度反转层反号回传 → 特征被推向「看得出病、看不出体位」。"
+                         "与 --aux-view 方向相反（正面监督 vs 对抗），两者互斥。"
+                         "参考 Pereira et al., MIDL 2023：基线未训练也能把投影分到 "
+                         "AUC 99.28，加 label-conditional 梯度反转后降到 61.18。"
+                         "⚠️ 与 --aux-view/--aux-orient/--view-cond 均互斥（无法归因）")
+    ap.add_argument("--adv-ramp-epochs", type=float, default=0.0,
+                    help="★ 对抗 λ 预热轮数。0=关闭（恒定 adv-view，v122 就是这样崩的："
+                         "常数 0.2 从第一步反传，模型选择「直接毁掉特征」而非「只去掉体位信息」）。"
+                         ">0 时前 N 轮把 λ 从 0 线性推到 1，λ 同时缩放反转系数与 CE 权重。"
+                         "建议 2~4（12 轮配方的 1/6~1/3）")
     ap.add_argument("--aux-orient", type=float, default=0.0,
                     help="T3 朝向辅助头（Recumbent/Erect）的 CE 权重，0=关闭。"
                          "与 --aux-view 互斥。PatientOrientation 与 ViewPosition 是两个不同"
@@ -456,7 +493,7 @@ def main():
                     help="混合精度 dtype。默认 fp16 = 历史全部实验的行为；"
                          "bf16 用于 GroupNorm 骨干（BiT 全 GN）—— GN 的方差在 fp16 "
                          "下易失精度，bf16 与 fp32 同动态范围，不需要 loss scaling")
-    ap.add_argument("--norm", choices=["imagenet", "bit"], default="imagenet",
+    ap.add_argument("--norm", choices=["imagenet", "bit", "clip"], default="imagenet",
                     help="输入归一化方案。imagenet=全项目历史默认；bit=mean/std 全 0.5 "
                          "（等价把像素映射到 [-1,1]），BiT-M 权重的原生预处理。"
                          "换预训练来源时这里必须一起换，否则第一层响应失真。"
@@ -471,9 +508,18 @@ def main():
                     help="蒸馏时硬标签损失权重 α（软标签权重 = 1-α）。"
                          "0.5 是常见起点；α=1 等于关掉蒸馏")
     args = ap.parse_args()
+    # 重建辅助解码器权重：**必须在下面所有 args 校验之前取出**，
+    # 否则校验块里引用会 UnboundLocalError（2026-11-08 踩过一次，v119/v120 立刻崩）
+    REC_W = float(getattr(args, "rec_weight", 0) or 0)
     if args.aux_orient > 0 and args.aux_view > 0:
         raise SystemExit("--aux-orient 与 --aux-view 互斥：一个辅助头只能有一种标签。"
                          "要同时测两种信号请分两次跑（否则无法归因）")
+    if args.adv_view > 0 and (args.aux_view > 0 or args.aux_orient > 0):
+        raise SystemExit("--adv-view 与 --aux-view/--aux-orient 互斥：同一个辅助头不能"
+                         "同时正向监督又对抗反转（方向相反，混起来无法归因）")
+    if args.adv_view > 0 and args.view_cond:
+        raise SystemExit("--adv-view 与 --view-cond 互斥：FiLM 让模型**用上**体位，"
+                         "对抗让模型**丢掉**体位，两者直接对冲")
     if args.aux_orient > 0 and args.view_cond:
         raise SystemExit("--aux-orient 与 --view-cond 互斥：FiLM 的条件输入是体位，"
                          "辅助头标签是朝向，混在一起无法归因")
@@ -486,6 +532,20 @@ def main():
             "⛔ --view-match test 被拒绝：按测试集体位构成重采样 = 把测试集统计量\n"
             "   拟合进训练参数，违反规则第 5 条，严重档为「取消本届成绩并公示」。\n"
             "   本地合规的替代：--view-match valid（或 train），或 tools/view_shift.py 做事后诊断。")
+
+    # 重建辅助解码器：与所有体位相关通路互斥，保证单变量归因
+    if REC_W > 0:
+        for _k, _v in (("--view-cond", args.view_cond), ("--aux-view", args.aux_view > 0),
+                       ("--aux-orient", args.aux_orient > 0), ("--adv-view", args.adv_view > 0),
+                       ("--rel-layer", args.rel_layer)):
+            if _v:
+                raise SystemExit(f"--rec-weight 与 {_k} 互斥：重建辅助任务要单独归因，"
+                                 f"混开无法判断增益来自哪条通路")
+        if args.model not in ("convnext_tiny", "convnext_small", "convnext_base"):
+            raise SystemExit(f"--rec-weight 需要 convnext 家族（收到 {args.model}）："
+                             f"解码器要接 features 的输出特征图")
+        if REC_W < 0:
+            raise SystemExit("--rec-weight 必须 ≥ 0")
 
     if args.soft_label:
         if not args.pack:
@@ -546,10 +606,23 @@ def main():
         if not args.pack:
             raise SystemExit("--fold 必须配合 --pack（子集索引基于打包数组）")
 
-    # 辅助头：标签可以是体位（T2）或朝向（T3），二选一
+    # 辅助头：标签可以是体位（T2）或朝向（T3），二选一；adv_view>0 时复用体位头做对抗
     AUX_FIELD = "orient" if args.aux_orient > 0 else "view"
     AUX_NAMES = ORIENTATIONS if AUX_FIELD == "orient" else VIEW_POSITIONS
-    AUX_W = args.aux_orient if args.aux_orient > 0 else args.aux_view
+    AUX_W = (args.aux_orient if args.aux_orient > 0
+             else (args.adv_view if args.adv_view > 0 else args.aux_view))
+
+    # 对抗 λ 预热：基线 adv_view 是「终值」，训练中按 Ganin 调度从 0 推到它。
+    # 为什么必须预热（v122 教训）：常数系数从第一个 step 就反传时，BCE 还没建立
+    # 病理特征，「把特征整体破坏」比「只抹掉体位信息」更容易降 loss —— 模型一步
+    # 就选了这个退化解（loss 3.8、AUC 0.49、best 停在 ep1）。
+    ADV_BASE = float(args.adv_view)
+    ADV_RAMP = float(getattr(args, "adv_ramp_epochs", 0) or 0.0)
+    if ADV_RAMP > 0 and ADV_BASE <= 0:
+        raise SystemExit("--adv-ramp-epochs 只在 --adv-view > 0 时有意义（当前 adv-view=0）")
+    if ADV_RAMP > args.epochs:
+        raise SystemExit(f"--adv-ramp-epochs({ADV_RAMP}) 不能超过 --epochs({args.epochs})，"
+                         "否则 λ 永远到不了 1")
 
     # 蒸馏：软标签按**原始数组下标**（= train.csv 有效行号）取，与 fold 子集天然兼容。
     soft_arr = None
@@ -568,7 +641,8 @@ def main():
         view_weight=parse_view_weight(args.view_weight),
         view_match=args.view_match,
         # 只要模型要用体位（条件化）或要预测体位/朝向（辅助损失），管线就得带上这一列
-        with_view=bool(args.view_cond or args.aux_view > 0 or args.aux_orient > 0),
+        with_view=bool(args.view_cond or args.aux_view > 0 or args.aux_orient > 0
+                       or args.adv_view > 0),
         row_subsets=row_subsets, splits=splits, aux_field=AUX_FIELD,
         soft=soft_arr)
     print(f"[数据] 训练 {len(tr_ds)} 图 / {tr_ds.n_study} Study ｜ "
@@ -592,17 +666,47 @@ def main():
     vp_valid, tgt_view = load_view_of_study(args.data_root, "valid"), None
 
     use_tv_pretrained = args.pretrained and not args.init
-    model = replace_head(build_model(args.model, use_tv_pretrained), args.model,
-                         dropout=args.dropout)
+    model = replace_head(build_model(args.model, use_tv_pretrained, args.drop_path),
+                         args.model, dropout=args.dropout)
     WITH_VIEW = bool(args.view_cond or AUX_W > 0)
+    # 是否需要模型走 return_aux 三元出口（体位辅助头 / 重建辅助解码器都要）
+    WITH_AUX = bool(WITH_VIEW or REC_W > 0)
+    if REC_W > 0:
+        from model import add_rec_decoder
+        model = add_rec_decoder(model, channels=args.rec_channels)
+        _n = sum(p.numel() for p in model.decoder.parameters())
+        print(f"[重建辅助] 解码器 {_n/1e3:.0f}k 参数，目标 = 1/4 分辨率灰度图"
+              f"（{args.img_size//4}×{args.img_size//4}），MSE 权重 {REC_W}"
+              f" → 自监督约束解剖结构，推理时该分支不计算")
+    if args.rel_layer:
+        if WITH_VIEW:
+            raise SystemExit("--rel-layer 与体位条件化不能同时开（见 model.RelNet 说明）")
+        from model import add_rel_layer
+        model = add_rel_layer(model, init_scale=args.rel_init)
+        print(f"[关系层] logits' = logits + σ(logits)@W.T，W 10x10 零初始化"
+              f"（init_scale={args.rel_init}）→ 起点逐位等于无关系层")
     if WITH_VIEW:
         model = add_view_cond(model, n_view=len(VIEW_POSITIONS),
                               emb=args.view_emb, aux_view=AUX_W > 0,
-                              n_aux=aux_num_classes(AUX_FIELD))
+                              n_aux=aux_num_classes(AUX_FIELD),
+                              adv=args.adv_view)
         if args.view_cond:
             print(f"[体位条件化] FiLM：view_emb {args.view_emb}d → γ/β 各 "
                   f"{model.classifier[0].normalized_shape[0]}d，零初始化（起点 ≡ 无条件）")
-        if AUX_W > 0:
+        if AUX_W > 0 and args.adv_view > 0:
+            _n = aux_num_classes(AUX_FIELD)
+            print(f"[体位对抗] 标签={AUX_FIELD}（{_n} 类），梯度反转系数 {args.adv_view}"
+                  f"、CE 权重 {args.adv_view} → 特征被推向「看不出体位」")
+            if ADV_RAMP > 0:
+                print(f"[体位对抗] λ 预热：前 {ADV_RAMP:g} 轮 λ 线性 0 → 1，"
+                      f"终值系数 {ADV_BASE:g}"
+                      f"（ep1 平均 λ≈{ADV_BASE*min(1.0,0.5/ADV_RAMP):.3f}）")
+            else:
+                print("[体位对抗] ⚠️ 无预热（--adv-ramp-epochs 0）：v122 在同样设置下崩塌"
+                      "（loss 3.8 / AUC 0.49 / best 停在 ep1），常数系数从第一步就反传")
+            print("[体位对抗] ⚠️ 若 auc_AP 不涨而 auc_study 掉，说明体位携带真实诊断信息，"
+                  "方向应停；两种结局都要记档")
+        elif AUX_W > 0:
             _n = aux_num_classes(AUX_FIELD)
             print(f"[辅助头] 标签={AUX_FIELD}（{_n} 类：{ORIENTATIONS if AUX_FIELD=='orient' else VIEW_POSITIONS}）"
                   f"，CE 权重 {AUX_W}（该头推理时丢弃 → 部署不需要外部输入）")
@@ -661,6 +765,18 @@ def main():
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr,
                             weight_decay=args.weight_decay)
+    if args.rel_layer and hasattr(model, "rel_w"):
+        # rel_w 单独一组：量级 ~0.1，主 lr 2e-4 下 12 轮爬不出去。
+        # 其余参数保持原配方不动 —— 这样与 v72 的差异只有关系层本身。
+        rel_lr = args.rel_lr if args.rel_lr is not None else args.lr * 10
+        opt = torch.optim.AdamW([
+            {"params": [p for n, p in model.named_parameters()
+                        if n != "rel_w"], "lr": args.lr,
+             "weight_decay": args.weight_decay},
+            {"params": [model.rel_w], "lr": rel_lr, "weight_decay": 0.0},
+        ], lr=args.lr, weight_decay=args.weight_decay)
+        print(f"[关系层] 独立参数组：lr={rel_lr:g}（主 lr {args.lr:g} 的 "
+              f"{rel_lr/args.lr:.0f}x）、wd=0")
     steps_per_epoch = max(len(tr_loader), 1)
     total_steps = args.epochs * steps_per_epoch
     warmup_steps = args.warmup_epochs * steps_per_epoch
@@ -705,10 +821,21 @@ def main():
                     per_view=per_view_auc(y_stu, p_stu, sid_stu, vp_stu,
                                           names=AUX_NAMES))
 
+    _n_batch = max(1, len(tr_loader))
     for ep in range(args.epochs):
         model.train()
         t0, loss_sum = time.time(), 0.0
         for it, batch in enumerate(tr_loader):
+            # λ 预热：按「已走过的轮数比例」推进 p（epoch 内线性细分，避免整轮跳变）
+            # 用线性 λ=p 而非 Ganin 原式 2/(1+e^(-10p))-1：原式在 p 上极陡
+            # （p=0.1 就到 0.462、p=0.5 到 0.987），对「前 N 轮」这种小窗口等于没预热。
+            # 线性版本的语义更明确：第 N 轮结束时 λ 恰好到达终值。
+            aux_w_now = AUX_W
+            if ADV_RAMP > 0:
+                _p = min(1.0, (ep + it / _n_batch) / ADV_RAMP)
+                aux_w_now = ADV_BASE * _p
+                if hasattr(model, "adv"):
+                    model.adv = aux_w_now
             x = batch[0].to(device, non_blocking=True)
             y = batch[1].to(device, non_blocking=True)
             sids = batch[2]
@@ -729,14 +856,18 @@ def main():
                 y = torch.maximum(y, y[perm])
             def _fwd_loss():
                 with torch.amp.autocast("cuda", dtype=AMP_DTYPE):
-                    if WITH_VIEW:
-                        # 条件化时传真实体位；只开辅助头时传 None（FiLM 保持恒等）
+                    if WITH_AUX:
+                        # 条件化时传真实体位；只开辅助头/重建时传 None
                         lg, ax = model(x, vp if args.view_cond else None,
                                        return_aux=True)
                     else:
                         lg, ax = model(x), None
-                    ls = (study_mil_loss(lg, y, sids, pw_t) if args.study_mil
-                          else crit(lg, y))
+                    yy = y
+                    if args.label_smoothing > 0:
+                        yy = y * (1.0 - args.label_smoothing) \
+                            + 0.5 * args.label_smoothing
+                    ls = (study_mil_loss(lg, yy, sids, pw_t) if args.study_mil
+                          else crit(lg, yy))
                     if soft is not None:
                         # 知识蒸馏：硬标签项保留（防止学生被教师的系统性偏差带偏），
                         # 软标签项用同一 logits 做 BCE —— 教师输出已是 sigmoid 概率，
@@ -744,8 +875,12 @@ def main():
                         ls = (args.kd_alpha * ls
                               + (1.0 - args.kd_alpha)
                               * F.binary_cross_entropy_with_logits(lg.float(), soft))
-                    if ax is not None and AUX_W > 0:
-                        ls = ls + AUX_W * F.cross_entropy(ax, vp)
+                    if ax is not None and aux_w_now > 0:
+                        ls = ls + aux_w_now * F.cross_entropy(ax, vp)
+                    if ax is not None and REC_W > 0:
+                        # 重建辅助：fp32 算 MSE（fp16 下 80×80 的均方容易下溢）
+                        _t = gray_target(x).float()
+                        ls = ls + REC_W * F.mse_loss(ax.float(), _t)
                 return ls
 
             opt.zero_grad(set_to_none=True)
@@ -834,7 +969,11 @@ def main():
         (out_dir / "meta.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     torch.save(model.state_dict(), out_dir / "last.pt")
-    meta["norm"] = {"mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225]}
+    # 顶层 norm 字段此前写死 imagenet 数值（11-06 加 --norm clip 后就成了错的）。
+    # 推理端 predict.load_model / bn_adapt 读的都是 meta["args"]["norm"]，本字段
+    # 没有代码消费者，但人按字段检索会被误导 —— 记录实际方案与实际数值。
+    # 停用「按字段名检索、不看变量」的第 4 类同类错误（44.7 纪律）。
+    meta["norm"] = {"kind": args.norm, "mean": list(_nm), "std": list(_ns)}
     (out_dir / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[完成] best Study-AUC={best:.4f} → {out_dir/'best.pt'} "

@@ -86,6 +86,11 @@ NORM_STD = IMAGENET_STD
 NORMS = {
     "imagenet": (IMAGENET_MEAN, IMAGENET_STD),
     "bit": ((0.5, 0.5, 0.5), (0.5, 0.5, 0.5)),
+    # OpenAI CLIP 原生预处理（2026-11-06 加，为 clip_b32 准备）。
+    # ⚠️ 与 imagenet 成员不能同批融合：predict.load_models 会拒绝归一化不一致的
+    # 成员组合，需拆成两次推理再合并概率（或单独提交）。
+    "clip": ((0.48145466, 0.4578275, 0.40821073),
+             (0.26862954, 0.26130258, 0.27577711)),
 }
 
 
