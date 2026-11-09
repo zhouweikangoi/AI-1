@@ -1,0 +1,17 @@
+{
+  "submission": "compliance_team_eva_final\\submission.csv",
+  "rows": 14140,
+  "studies": 1414,
+  "every_study_has_10_classes": true,
+  "class_ids_valid": true,
+  "probabilities_in_range": true,
+  "probability_precision_ok": true,
+  "gate_present": true,
+  "prediction_file_studies": 1414,
+  "studies_missing_from_pred": 0,
+  "max_probability_difference_vs_npz": 0.0,
+  "matches_npz_within_1e-9": true,
+  "split_studies": 1414,
+  "studies_match_split": true,
+  "all_checks_pass": true
+}

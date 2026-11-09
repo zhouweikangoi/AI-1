@@ -1,0 +1,13 @@
+{
+  "recommendation": "compliance_team_eva_final/submission.csv",
+  "rows": 14140,
+  "studies": 1414,
+  "csv_matches_npz_exactly": true,
+  "model_and_submission_hashes_unchanged": true,
+  "runtime_bytes": 155281611,
+  "runtime_file_count": 7,
+  "declaration_includes_valid": true,
+  "EVA_upstream_and_license_included": true,
+  "official_T4_verified": false,
+  "no_training_started": true
+}

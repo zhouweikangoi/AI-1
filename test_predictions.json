@@ -1,0 +1,10 @@
+{
+  "config": "F:\\ncccu\\compliance_team_eva_final\\pipeline.json",
+  "split": "test",
+  "images": 2218,
+  "studies": 1414,
+  "seconds": 88.23660050000035,
+  "local_ms_per_image": 39.78205613165029,
+  "timing_scope": "Local full-split serial inference, includes study aggregation; not official T4 timing",
+  "submission": "submission.csv"
+}

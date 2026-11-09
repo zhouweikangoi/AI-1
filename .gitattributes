@@ -1,0 +1,7 @@
+# Preserve package SHA-256 hashes exactly, including text line endings.
+* -text
+
+# Publish all original and final model weights through Git LFS.
+*.pt filter=lfs diff=lfs merge=lfs -text
+*.pth filter=lfs diff=lfs merge=lfs -text
+*.safetensors filter=lfs diff=lfs merge=lfs -text

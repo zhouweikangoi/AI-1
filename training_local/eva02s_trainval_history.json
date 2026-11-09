@@ -1,0 +1,165 @@
+{
+  "args": {
+    "fold": -1,
+    "cache_split": "trainval",
+    "lr_epochs": 8,
+    "no_eval": true,
+    "folds": 3,
+    "epochs": 6,
+    "batch": 16,
+    "eval_batch": 32,
+    "workers": 3,
+    "lr_backbone": 1e-05,
+    "lr_head": 0.0001,
+    "wd": 0.001,
+    "warmup": 1.0,
+    "pos_cap": 5.0,
+    "drop_path": 0.0,
+    "ema_decay": 0.999,
+    "lpf": 0.01,
+    "seed": 33,
+    "max_iters": 0,
+    "limit_eval": 0,
+    "tag": "eva02s_336_trainval",
+    "out": ""
+  },
+  "history": [
+    {
+      "stage": "LP",
+      "macro_auc": NaN,
+      "per_class": [
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN
+      ]
+    },
+    {
+      "tag": "eva02s_336_trainval",
+      "epoch": 0,
+      "loss": 0.79008,
+      "macro_auc": null,
+      "train_s": 413.3,
+      "total_s": 413.8,
+      "per_class": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "tag": "eva02s_336_trainval",
+      "epoch": 1,
+      "loss": 0.69304,
+      "macro_auc": null,
+      "train_s": 374.5,
+      "total_s": 788.6,
+      "per_class": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "tag": "eva02s_336_trainval",
+      "epoch": 2,
+      "loss": 0.64782,
+      "macro_auc": null,
+      "train_s": 330.1,
+      "total_s": 1119.1,
+      "per_class": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "tag": "eva02s_336_trainval",
+      "epoch": 3,
+      "loss": 0.61643,
+      "macro_auc": null,
+      "train_s": 326.9,
+      "total_s": 1446.3,
+      "per_class": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "tag": "eva02s_336_trainval",
+      "epoch": 4,
+      "loss": 0.58558,
+      "macro_auc": null,
+      "train_s": 323.9,
+      "total_s": 1770.6,
+      "per_class": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    },
+    {
+      "tag": "eva02s_336_trainval",
+      "epoch": 5,
+      "loss": 0.55754,
+      "macro_auc": null,
+      "train_s": 322.6,
+      "total_s": 2093.5,
+      "per_class": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ]
+    }
+  ],
+  "best": null
+}

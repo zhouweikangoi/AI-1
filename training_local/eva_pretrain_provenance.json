@@ -1,0 +1,54 @@
+{
+  "model": "eva02_small_patch14_336.mim_in22k_ft_in1k",
+  "parameters": 21747850,
+  "pretrained_config": {
+    "url": "",
+    "hf_hub_id": "timm/eva02_small_patch14_336.mim_in22k_ft_in1k",
+    "architecture": "eva02_small_patch14_336",
+    "tag": "mim_in22k_ft_in1k",
+    "custom_load": false,
+    "input_size": [
+      3,
+      336,
+      336
+    ],
+    "fixed_input_size": true,
+    "interpolation": "bicubic",
+    "crop_pct": 1.0,
+    "crop_mode": "center",
+    "mean": [
+      0.48145466,
+      0.4578275,
+      0.40821073
+    ],
+    "std": [
+      0.26862954,
+      0.26130258,
+      0.27577711
+    ],
+    "num_classes": 1000,
+    "pool_size": null,
+    "first_conv": "patch_embed.proj",
+    "classifier": "head",
+    "license": "mit"
+  },
+  "available_locally_in_timm": true,
+  "public_api": {
+    "url": "https://huggingface.co/api/models/timm/eva02_small_patch14_336.mim_in22k_ft_in1k",
+    "gated": false,
+    "private": false,
+    "license": "mit",
+    "revision": "1ce1c2322901df07ebee4e1c28e81dee546e919b"
+  },
+  "upstream_checkpoint": "pretrain_model/eva02_small_patch14_336.mim_in22k_ft_in1k.safetensors",
+  "upstream_checkpoint_sha256": "518a27f41de1d81eda6a6102fcca2bb0c4697720ef13911ad77e2cc374df99b4",
+  "upstream_checkpoint_bytes": 88530864,
+  "license_source": "https://raw.githubusercontent.com/baaivision/EVA/master/LICENSE",
+  "license_file": "licenses/EVA-MIT.txt",
+  "license_sha256": "80c5e100f36b0dc7dd87341705dc8a310fc7c2dcae2bff6831055bf205ee4d2e",
+  "model_card": "https://huggingface.co/timm/eva02_small_patch14_336.mim_in22k_ft_in1k",
+  "upstream_weights_url": "https://huggingface.co/timm/eva02_small_patch14_336.mim_in22k_ft_in1k/resolve/1ce1c2322901df07ebee4e1c28e81dee546e919b/model.safetensors",
+  "upstream_pretraining_data": "ImageNet-22k masked image modeling with EVA-CLIP MIM teacher; ImageNet-1k classification fine-tuning, per upstream model card",
+  "source_training_checkpoint": "work/ckpt/eva02s_336_trainval/last.pt",
+  "source_training_checkpoint_sha256": "dd86076f4780b4de80162ae1505afd233a38a32f9c705b52c40ba9e5f7f4fce6"
+}

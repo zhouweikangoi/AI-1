@@ -1,0 +1,21 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "images": 100,
+  "rounds": 3,
+  "mean_ms": 15.856311666818025,
+  "round_ms": [
+    15.929347000201233,
+    15.77485500019975,
+    15.864733000053093
+  ],
+  "complete_studies": 54,
+  "partial_studies": 0,
+  "max_probability_difference": 4.995112967143278e-07,
+  "inconsistent_studies": 0,
+  "strict_within_class_rank_inversions": 0,
+  "repeated_prediction_max_difference": 0.0,
+  "local_latency_pass": true,
+  "consistency_pass": true,
+  "official_T4_verified": false,
+  "timing_scope": "Decode, preprocess, all forward passes, readouts, own-study aggregation, GPU synchronization; load and 5-image warmup excluded"
+}

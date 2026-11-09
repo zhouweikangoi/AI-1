@@ -1,0 +1,116 @@
+{
+  "candidate": "compliance_team_eva_final",
+  "training_data": "official train + official valid (31,766 images / 19,372 studies)",
+  "valid_participated_in_training": true,
+  "merged_valid_score_is_selection_signal": false,
+  "weights": {
+    "V72": 0.6000000000000001,
+    "T0_late": 0.2,
+    "EVA": 0.2
+  },
+  "runtime_bytes": 155281611,
+  "runtime_file_count": 7,
+  "local_latency_mean_ms_3rounds": 34.25,
+  "local_latency_rounds_ms": [
+    37.81,
+    32.26,
+    32.67
+  ],
+  "local_latency_pass": true,
+  "consistency_pass": true,
+  "official_T4_verified": false,
+  "submission_sha256": "a16279528d5d7bcf277e9101cd50970ee8e2c67e7fee591127d1989b0c401b7f",
+  "pipeline_sha256": "8b5bc0637465873a85910dce71a319bb2fb5945e178b281992476c8001c27044",
+  "model": {
+    "eva02s_fp16.pt": {
+      "sha256": "6b5aab484c38c2823c4afce953323727add355388ae659a949be91c043e4ddc9",
+      "bytes": 43545567
+    },
+    "meta.json": {
+      "sha256": "549132f6d9c6710ca3127126e5b22f439d5808ce01312015db1a00d81f297c8b",
+      "bytes": 250274
+    },
+    "T0_late_fp16.pt": {
+      "sha256": "87a82b0c0bbd9e81acc87d7cb18190121f71688c2f64ec6e50b4dfbc97d66036",
+      "bytes": 55711999
+    },
+    "t0_late_s2gap.npz": {
+      "sha256": "2a2fac21700c7227a679c519ec642187f6e72b21e585f29d5dc644795fbba3f3",
+      "bytes": 30489
+    },
+    "V72_fp16.pt": {
+      "sha256": "9ddfc1a070a845f88d00307a5f577996beb3cd16915baae97f6770fd82304da1",
+      "bytes": 55711247
+    },
+    "v72_s2gap.npz": {
+      "sha256": "85aae9586809dd206580ab15f27a7b4402649c2292e796ca70450a88ad1eee7d",
+      "bytes": 30470
+    }
+  },
+  "baseline_frozen_at": "work/research/freeze_20261109_baseline",
+  "baseline_valid_auc": 0.814069935,
+  "historical_package_file_bytes_before_runtime_scope_correction": 156755690,
+  "historical_package_file_count_before_runtime_scope_correction": 33,
+  "runtime_files": {
+    "model/T0_late_fp16.pt": {
+      "bytes": 55711999,
+      "sha256": "87a82b0c0bbd9e81acc87d7cb18190121f71688c2f64ec6e50b4dfbc97d66036"
+    },
+    "model/V72_fp16.pt": {
+      "bytes": 55711247,
+      "sha256": "9ddfc1a070a845f88d00307a5f577996beb3cd16915baae97f6770fd82304da1"
+    },
+    "model/eva02s_fp16.pt": {
+      "bytes": 43545567,
+      "sha256": "6b5aab484c38c2823c4afce953323727add355388ae659a949be91c043e4ddc9"
+    },
+    "model/meta.json": {
+      "bytes": 250274,
+      "sha256": "549132f6d9c6710ca3127126e5b22f439d5808ce01312015db1a00d81f297c8b"
+    },
+    "model/t0_late_s2gap.npz": {
+      "bytes": 30489,
+      "sha256": "2a2fac21700c7227a679c519ec642187f6e72b21e585f29d5dc644795fbba3f3"
+    },
+    "model/v72_s2gap.npz": {
+      "bytes": 30470,
+      "sha256": "85aae9586809dd206580ab15f27a7b4402649c2292e796ca70450a88ad1eee7d"
+    },
+    "pipeline.json": {
+      "bytes": 1565,
+      "sha256": "8b5bc0637465873a85910dce71a319bb2fb5945e178b281992476c8001c27044"
+    }
+  },
+  "runtime_scope": "3 inference checkpoints, 2 readouts, pipeline configuration and inference/cost image metadata; excludes code, predictions, training history, licenses and unused upstream checkpoints",
+  "declaration_files": {
+    "A1-A6_模型申报清单.md": {
+      "bytes": 3878,
+      "sha256": "25ebb4e59a7dce8b063d3881dd2fe50a6f8a3354079711c134eb783cce52be74"
+    },
+    "README.md": {
+      "bytes": 1902,
+      "sha256": "be0ead7ea8a57b7b5fe2fb765a3379eafd65fd2727bf085961d2c8e9a71682c1"
+    },
+    "licenses/EVA-MIT.txt": {
+      "bytes": 1067,
+      "sha256": "80c5e100f36b0dc7dd87341705dc8a310fc7c2dcae2bff6831055bf205ee4d2e"
+    },
+    "licenses/torchvision-BSD-3-Clause.txt": {
+      "bytes": 1517,
+      "sha256": "6502f676851cfe25f8af75531dfb32375b7325b73c37e7b43741fa422893e71d"
+    },
+    "training_local/eva_pretrain_provenance.json": {
+      "bytes": 2130,
+      "sha256": "3b4364385e303516fa38cc398a2cef88a7c820c280607ea781b1550442e0454a"
+    },
+    "pretrain_model/eva02_small_patch14_336.mim_in22k_ft_in1k.safetensors": {
+      "bytes": 88530864,
+      "sha256": "518a27f41de1d81eda6a6102fcca2bb0c4697720ef13911ad77e2cc374df99b4"
+    },
+    "pretrain_model/convnext_tiny-983f1562.pth": {
+      "bytes": 114419221,
+      "sha256": "983f1562536e84ff750a1576fb08e54de751dbf2e17c0d8a4a13704341fdcd3d"
+    }
+  },
+  "declaration_correction": "Updated final data-use declaration to include official valid, added EVA upstream checkpoint/license/provenance, replaced inherited README, moved inherited positional cost report to training_local history. No inference code, weights, readouts, pipeline or submitted predictions changed."
+}

@@ -1,0 +1,27 @@
+{
+  "config": "F:\\ncccu\\compliance_team_eva_final\\pipeline.json",
+  "split": "valid",
+  "images": 1422,
+  "studies": 859,
+  "seconds": 46.71699269999999,
+  "local_ms_per_image": 32.8530187763713,
+  "timing_scope": "Local full-split serial inference, includes study aggregation; not official T4 timing",
+  "macro": 0.8397863035353763,
+  "per_class": [
+    0.8450099800399202,
+    0.9032024725455383,
+    0.8233060591475481,
+    0.7753216330780099,
+    0.8906498363721366,
+    0.8062776479944332,
+    0.8091303738972133,
+    0.7385351010649859,
+    0.9202003338898164,
+    0.8862295973241616
+  ],
+  "branch_scores": {
+    "V72": 0.8198005849329745,
+    "T0_late": 0.8109737133097499,
+    "EVA": 0.8717474632941016
+  }
+}

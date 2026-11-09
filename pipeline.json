@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "peers": [
+    {
+      "name": "V72",
+      "checkpoint": "model/V72_fp16.pt",
+      "size": 320,
+      "architecture": "convnext_tiny",
+      "readout": "model/v72_s2gap.npz"
+    },
+    {
+      "name": "T0_late",
+      "checkpoint": "model/T0_late_fp16.pt",
+      "size": 320,
+      "architecture": "convnext_tiny",
+      "readout": "model/t0_late_s2gap.npz"
+    },
+    {
+      "name": "EVA",
+      "checkpoint": "model/eva02s_fp16.pt",
+      "size": 336,
+      "architecture": "eva02_small_336"
+    }
+  ],
+  "weights": {
+    "V72": 0.6000000000000001,
+    "T0_late": 0.2,
+    "EVA": 0.2
+  },
+  "precision": "fp16 weights channels_last; ConvNeXt branches use ImageNet stats + INTER_LINEAR, EVA uses CLIP stats + INTER_CUBIC",
+  "decoder": "native DCT scale per branch; single encoded-file read",
+  "readout_selection": "cv_v7_fold0 patient heldout -> s2gap C=.01 balanced; share fixed .1",
+  "late_expert_selection": "Fixed .25; official-valid signal and reused patient-heldout screening agree in direction; not a blind confirmation",
+  "eva_selection": "8-epoch cosine plan stopped at epoch 5 (6 epochs), EMA 0.999, chosen before merging valid; not tuned on the merged split",
+  "training_data": "official train + official valid (31,766 images / 19,372 studies); the merged valid score is NOT a model-selection signal",
+  "readout_fit": "s2gap linear probe refitted on train+valid, C=0.01 class_weight=balanced share=0.1",
+  "weights_note": "frozen 0.60 / 0.20 / 0.20, identical to the 0.814070 baseline"
+}
