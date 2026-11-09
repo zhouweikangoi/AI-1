@@ -1,0 +1,17 @@
+{
+  "rng_clone_draws_identical": true,
+  "rng_respawn_repeats": true,
+  "scope": "Pickle semantics of Dataset-owned default_rng; actual DataLoader uses four workers and persistent_workers=False, without a worker initializer reseeding this generator",
+  "recipe_differences": {
+    "ema": "New: min(.999,(1+n)/(10+n)); original: fixed .999",
+    "epochs": {
+      "new_full": 10,
+      "original": 12
+    },
+    "augmentation": "New light: area .88-1, aspect .95-1.05, jitter probability .7, contrast .12 brightness .06. Original: square area .85-1, jitter probability 1, contrast/brightness .1",
+    "clipping": "New global grad clip 5; original normal AdamW branch has none",
+    "checkpoint_selection": "New EMA only; original compares raw and EMA",
+    "fold_class_frequency": "New pos_weight_from(tr_ds.labels) uses labels before subset indexing; therefore includes held-out class counts"
+  },
+  "causality": "These are confirmed implementation differences, not an estimate of their AUC impact. Same-weight evaluation agreement excludes an evaluator discrepancy but does not prove a main-head-only bottleneck."
+}

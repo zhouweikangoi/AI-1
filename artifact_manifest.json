@@ -1,0 +1,83 @@
+{
+  "runtime_bytes": 287017574,
+  "runtime_files": {
+    "model/A_s22_fp16.pt": {
+      "bytes": 55711623,
+      "sha256": "16ec69311b19b6eb7497df8f74024d2171381018050b8faffbafa4d1340d72d8"
+    },
+    "model/T0_late_fp16.pt": {
+      "bytes": 55711999,
+      "sha256": "87a82b0c0bbd9e81acc87d7cb18190121f71688c2f64ec6e50b4dfbc97d66036"
+    },
+    "model/V72_fp16.pt": {
+      "bytes": 55711247,
+      "sha256": "9ddfc1a070a845f88d00307a5f577996beb3cd16915baae97f6770fd82304da1"
+    },
+    "model/conditional_parameters.npz": {
+      "bytes": 241067,
+      "sha256": "44393c8300262074339ce61cf224b95085babeb546d56a83616b9a32a3ccf09b"
+    },
+    "model/meta.json": {
+      "bytes": 250274,
+      "sha256": "549132f6d9c6710ca3127126e5b22f439d5808ce01312015db1a00d81f297c8b"
+    },
+    "model/probe_parameters.npz": {
+      "bytes": 60127,
+      "sha256": "3fd03dfd23839947552e1767a1124761d36e8c023851bfb42a4cc0d7fbd5cb97"
+    },
+    "model/small_fp16.pt": {
+      "bytes": 119147533,
+      "sha256": "1c52e2c005525c12b0494472eb7cf5c64a06a345a54d8405de58d9bc9054bd3c"
+    },
+    "model/spatial_parameters.npz": {
+      "bytes": 121503,
+      "sha256": "c14a28b013ba499f821e2a8161e4f2ce8a6653cb3c2385ba3242fbb94ea24447"
+    },
+    "model/t0_late_s2gap.npz": {
+      "bytes": 30484,
+      "sha256": "0b220af39c4f27a28860051adba482a3e55d799a3acf2e8d32266508c16bbe95"
+    },
+    "model/v72_s2gap.npz": {
+      "bytes": 30470,
+      "sha256": "a35bf848970386b1c8ca4435efc467fdb1a28c6919df894d766cb7e10ab079b1"
+    },
+    "pipeline.json": {
+      "bytes": 1247,
+      "sha256": "789a5b6c59fec391de3898708747ee73d92168c404a1366673173c96c8c5c313"
+    }
+  },
+  "official_T4_verified": false,
+  "parent": "F:\\ncccu\\compliance_team_score",
+  "parent_submission_sha256": "bfc330cf39e6523561965e5c099fd1b87dce1b86d0622ac6dfdd5c2b9254f454",
+  "parent_cost_sha256": "5573285b0582492f06b5ccbe4146dd7cf494a47173e4c86764872a53a1cc669d",
+  "source_checkpoint": "F:\\ncccu\\work\\ckpt\\t0_tiny320_full\\last.pt",
+  "source_checkpoint_sha256": "fe7e95a30fcc30f810f42831beaf037de8ba44f2c9fb8f8656447e56f593ece6",
+  "protocol": "Fixed .25 late expert; train-only readout refit; separate package",
+  "submission_sha256": "6d057572107be9d5d5545a951b5e2c7b9e9d2f45c286842afe4b32757c0fc16a",
+  "serialization": {
+    "rows": 14140,
+    "studies": 1414,
+    "max_probability_error": 0.0,
+    "gate_changes": 0,
+    "sample_class_rank_changes": 0,
+    "parent_csv_and_cost_unchanged": true,
+    "csv_precision": "17 significant digits"
+  },
+  "code_sha256": {
+    "code\\config.py": "80b4358b51cb01ab2e845f14dbbe6ff902d7e8bf87053300992f2430cf02a719",
+    "code\\data.py": "a4e79d6b2f9cce3ba3e11791345b7aeb95a95041b3c07e6e018223b9bcf645a7",
+    "code\\losses.py": "a63e85d8c2e2bf43269827b5ebc2477329dd985d3a1f0fcb478ddb09256cd892",
+    "code\\metrics.py": "efca3e60dfc55c7f51ea3bc23f4478dd322ab402c5b17c0411cda7d317956c4f",
+    "code\\model.py": "49b9287eb41c7d89251f731358001ed7bf3c1d6a25b52bb75790d60d0ad845b8",
+    "code\\peer_models.py": "abb505f2c1600aee072917485a79ddff6ed1a12acd5159366f7f3515e1262fe1",
+    "code\\predict.py": "cfd9327664993903b97a9630b5a5b3422dcf1fc94e0a97e8bfdd2f5bde794fd5",
+    "code\\small_predict.py": "41378a05617c0bd57855a914c0f886792719c400134d09146acd32dc8c0441dd",
+    "code\\spatial.py": "09c542ed8640607f65ca8fe34b20c11d1bf4a11090feb6960141df1c7de058e9",
+    "code\\team_cost.py": "500c7b6841e47814aa5f36f9e0136f253d5a196a80cd6d05f3a71a5ce8546ce9",
+    "code\\team_pipeline.py": "823cf415075e5d8382ea093bcb4502a5e6b287f57cb611fb25bff8565c783694",
+    "code\\team_predict.py": "ca2179dc216b86c522fe1d22762eb91c82509b4aef3531922163bb59daeb4107",
+    "code\\train.py": "faeb864fb776e72ca709e8c09810697a2813d2e6406731faa5bfac028ad62914",
+    "cost.py": "530a38c61a92620cccadc7cf6b415691aad03b218285c5250582a9542314b809"
+  },
+  "offline_addition_verified": false
+}

@@ -1,0 +1,9 @@
+{
+  "rows": 14140,
+  "studies": 1414,
+  "max_probability_error": 0.0,
+  "gate_changes": 0,
+  "sample_class_rank_changes": 0,
+  "parent_csv_and_cost_unchanged": true,
+  "csv_precision": "17 significant digits"
+}

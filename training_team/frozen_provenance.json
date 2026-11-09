@@ -1,0 +1,34 @@
+{
+  "small": {
+    "source": "F:\\ncccu\\work\\ckpt\\full_s640b\\best.pt",
+    "source_sha256": "22a16c3f210e97ff97acf2497819bf3a47e562cbed2b17aff89d715f8725e762",
+    "frozen": "F:\\ncccu\\work\\research\\team_transfer_20261108\\frozen_model\\small_fp16.pt",
+    "sha256": "1c52e2c005525c12b0494472eb7cf5c64a06a345a54d8405de58d9bc9054bd3c",
+    "bytes": 119147533,
+    "conversion": "all floating tensors to fp16, exactly as used by the live model.half() path"
+  },
+  "V72": {
+    "source": "F:\\ncccu\\v72_cnxT_320_ema_auc_s33\\best.pt",
+    "source_sha256": "a283652bd9026ea19db46dc30cc605b453ab53fd7b162bed4fae67ad930d7f5c",
+    "frozen": "F:\\ncccu\\work\\research\\team_transfer_20261108\\frozen_model\\V72_fp16.pt",
+    "sha256": "9ddfc1a070a845f88d00307a5f577996beb3cd16915baae97f6770fd82304da1",
+    "bytes": 55711247,
+    "conversion": "all floating tensors to fp16, exactly as used by the live model.half() path"
+  },
+  "A_s22": {
+    "source": "F:\\ncccu\\work\\research\\teammates_ai1_weights\\v31_384ema_s22.pt",
+    "source_sha256": "681d2d4af97fbb741e18d9f4f457b7600273ae0f2c53f639ca8ace66d755b504",
+    "frozen": "F:\\ncccu\\work\\research\\team_transfer_20261108\\frozen_model\\A_s22_fp16.pt",
+    "sha256": "16ec69311b19b6eb7497df8f74024d2171381018050b8faffbafa4d1340d72d8",
+    "bytes": 55711623,
+    "conversion": "all floating tensors to fp16, exactly as used by the live model.half() path"
+  },
+  "B64": {
+    "source": "F:\\ncccu\\work\\research\\teammates_ai1_weights\\v64_B_effb0_bs32.pt",
+    "source_sha256": "ce2717da67aea3aa96ce7a541400071d5359020673a085f329eb8433a5c4ffc1",
+    "frozen": "F:\\ncccu\\work\\research\\team_transfer_20261108\\frozen_model\\B64_fp16.pt",
+    "sha256": "80ec51c3b5a8767e32300a281cb4848f969b4aa4292dde2e954231534be23335",
+    "bytes": 8232669,
+    "conversion": "all floating tensors to fp16, exactly as used by the live model.half() path"
+  }
+}

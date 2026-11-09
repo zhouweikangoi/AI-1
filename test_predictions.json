@@ -1,0 +1,10 @@
+{
+  "config": "F:\\ncccu\\compliance_team_late_score\\pipeline.json",
+  "split": "test",
+  "images": 2218,
+  "studies": 1414,
+  "seconds": 139.13034039997729,
+  "local_ms_per_image": 62.72783606851996,
+  "timing_scope": "Local full-split serial inference, includes study aggregation; not official T4 timing",
+  "submission": "compliance_team_late_score\\submission.csv"
+}

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "peers": [
+    {
+      "name": "V72",
+      "checkpoint": "model/V72_fp16.pt",
+      "size": 320,
+      "architecture": "convnext_tiny",
+      "readout": "model/v72_s2gap.npz"
+    },
+    {
+      "name": "A_s22",
+      "checkpoint": "model/A_s22_fp16.pt",
+      "size": 384,
+      "architecture": "convnext_tiny"
+    },
+    {
+      "name": "T0_late",
+      "checkpoint": "model/T0_late_fp16.pt",
+      "size": 320,
+      "architecture": "convnext_tiny",
+      "readout": "model/t0_late_s2gap.npz"
+    }
+  ],
+  "weights": {
+    "V72": 0.25,
+    "A_s22": 0.25,
+    "small": 0.25,
+    "T0_late": 0.25
+  },
+  "precision": "fp16 weights channels_last; fixed cudnn benchmark=False",
+  "decoder": "native DCT scale per branch; single encoded-file read",
+  "readout_selection": "cv_v7_fold0 patient heldout -> s2gap C=.01 balanced; share fixed .1",
+  "small": {
+    "checkpoint": "model/small_fp16.pt",
+    "dual": "model/probe_parameters.npz",
+    "conditional": "model/conditional_parameters.npz",
+    "spatial": "model/spatial_parameters.npz"
+  },
+  "late_expert_selection": "Fixed .25; official-valid signal and reused patient-heldout screening agree in direction; not a blind confirmation"
+}

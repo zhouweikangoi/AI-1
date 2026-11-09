@@ -1,0 +1,28 @@
+{
+  "config": "F:\\ncccu\\compliance_team_late_score\\pipeline.json",
+  "split": "valid",
+  "images": 1422,
+  "studies": 859,
+  "seconds": 89.74044939997839,
+  "local_ms_per_image": 63.10861420532939,
+  "timing_scope": "Local full-split serial inference, includes study aggregation; not official T4 timing",
+  "macro": 0.8139166414443473,
+  "per_class": [
+    0.7744510978043913,
+    0.8348457946998094,
+    0.7867800417134606,
+    0.7555402692050271,
+    0.8827255726975222,
+    0.7925758404161903,
+    0.7938119466616876,
+    0.7312758096066073,
+    0.9112366765121357,
+    0.8759233651266414
+  ],
+  "branch_scores": {
+    "V72": 0.8104786443945496,
+    "A_s22": 0.8043773447584577,
+    "small": 0.7939421487268756,
+    "T0_late": 0.7946153662096839
+  }
+}
