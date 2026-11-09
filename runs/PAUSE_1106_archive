@@ -1,0 +1,28 @@
+PAUSED 2026-11-06 16:03 (用户指令「暂停一下」)
+
+★ 16:09 更新：用户追加指令「停训练」，v99 已终止。当前全线停止。
+
+最终状态快照
+------------
+- v99_cnxT_320_ls05_s33：**已停**（PID 82180 / 82772 已终止），停在 ep4/12
+  · 训练内 best_auc 0.797780 @ ep4（未完训，不是最终成绩）
+  · 落盘：best.pt / ep01–04.pt / last.pt / meta.json（history 4 轮）
+  · best.pt 已验证：182 keys，`build_model(False) + load_state_dict(strict=True)` 通过
+- chain40.sh 自动链条：16:03 已停（PID 82332/78756/64068/75244）
+- tools/queue40_pretrain.sh PAUSE 门：实测触发后 exit 0，不会启动 v100/v101/v102
+- 当前无训练进程、无链条进程；GPU 已释放（残留显存为系统/其他进程，无本项目 python）
+
+代价（如实记录）
+----------------
+train.py 只保存 model.state_dict()，没有 optimizer / scheduler / epoch 状态，
+**v99 无法从 ep4 续跑**。完整 12ep 的标签平滑单因子对照结果作废；
+ep4 的 best.pt 只能当「未完训的中间权重」用，不能与 v72 的 12ep 0.807530 直接比较。
+若要拿到这一轴的结论，需用同一配方（seed 33 / label_smoothing 0.05）从头重跑 12ep（约 55–66 分钟）。
+
+恢复方法
+--------
+1. 删除本文件（rm runs/PAUSE）→ PAUSE 门解除
+2. 重跑 v99：原命令见 `runs/v99_ls05.log` 首行 / 台账 §70，或 `tools/queue40_pretrain.sh` 上方注释
+3. v99 完整跑完后手动补：`tools/cache_valid_pred.py --ckpt runs/v99_cnxT_320_ls05_s33/best.pt --tag v99_cnxT_320_ls05_s33` → `tools/kd_eval.py --student v99_cnxT_320_ls05_s33_valid_fp16.npz`
+4. 再 `bash tools/chain40.sh`（注意其等待条件为 meta.json history>=12，若 v99 已完训会立刻进判决段）
+5. 本次自始至终：未启动新训练、未构建提交、未改材料包、未发线上
