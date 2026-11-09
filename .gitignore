@@ -63,6 +63,10 @@ runs/audit/*.npy
 runs/audit/conflict_detail_*.csv
 runs/audit/quality_*.csv
 
+# 探针脚本的中间矩阵（下划线开头，与 _verify_iso/_verify_repro 同一约定）
+# 2026-11-09 加：_group_sel_grpmean.npy 4.16MB，由 tools/group_sel_probe.py 可完整重跑
+runs/_*.npy
+
 # ===== 缓存污染证据（本地保留，不入库）=====
 *.BAD_CSV
 
