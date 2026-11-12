@@ -234,11 +234,15 @@ cd submission_pkg && zip -r ../重邮317_最终提交材料.zip .
 
 打包前自查（已逐项通过）：
 
-- [x] `A5` 的 SHA-256 与 `pretrain_model/`、`model/` 实测一致（`certutil -hashfile ... SHA256` 复核）
+- [x] `A5` 的 SHA-256 与 `pretrain_model/`、`model/` 实测一致（2026-11-13 用 `sha256sum` 再次复算，四值逐位相符）
 - [x] `predict.py` 与 `cost.py` 共用同一推理函数，`--sizes` / `--precision` 已对齐
-- [x] 体积 429 MB ≤ 500 MB
+- [x] 体积（第 8 条口径）：**计入部分 `model/` = 319 MB ≤ 500 MB**；`pretrain_model/` 109 MB 为
+      未被推理调用的上游骨干副本，按第 8 条「未被推理调用的其他格式权重」不计入（全包 429 MB 仅作参考）
 - [x] 包内无训练中间产物、无多余格式权重
-- [x] `B1` 与三个成员 `meta.json` 的实际配置一致（`fold=None`，未合并 valid）
+- [x] `B2`（验证集使用情况）与三个成员 `meta.json` 的实际配置一致（`fold=None`，未合并 valid）
+- [x] **★ 申报表已按官方模板 22 项全覆盖**（2026-11-13）：A1–A6 / B1–B3 / C1–C2 / D1–D5 /
+      E1–E3 / F1–F3 逐项填写，另加 1 行主动补充说明最高分链路；无空白项。
+      此前 11 项版本已作废（缺 B1、C1–C2、D1–D5、E1–E2、F1–F3 共 12 项）
 - [x] 包内 `code/` 内部自洽：`predict.py` 与 `cost.py` 共用 `predict_file_ens`，
       `train.py` 只保留 `--select-by auc`（见 §7 第 5 条）
 - [x] **★ 逐位重建**（2026-11-05，本版：320/320/512 配置）：把包内 `code/` 复制到隔离目录，
