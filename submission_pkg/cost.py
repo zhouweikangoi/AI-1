@@ -129,11 +129,12 @@ def main():
     ap.add_argument("submission", help="submission.csv 路径")
     ap.add_argument("pictures_100", help="100 张计时样本目录")
     ap.add_argument("pictures_5", help="5 张预热图目录")
-    ap.add_argument("--ckpt", default="runs/best",
-                    help="权重路径（同目录需有 meta.json）")
+    ap.add_argument("--ckpt", default=None,
+                    help="权重目录或逗号分隔的 .pt；缺省自动定位包内 model/（与 predict.py 同源）")
     ap.add_argument("--rounds", type=int, default=3)
-    ap.add_argument("--precision", choices=["fp16", "fp32"], default="fp16",
-                    help="申报用 A6 精度字段；必须与生成 submission.csv 时一致")
+    ap.add_argument("--precision", choices=["fp16", "fp32"], default="fp32",
+                    help="申报用精度字段；必须与生成 submission.csv 时一致"
+                         "（本包 submission.csv 由 fp32 生成，默认即 fp32）")
     ap.add_argument("--full-root", default=None,
                     help="完整 split 目录（如 data/raw/cxr_first/test）。给了就能判断"
                          "100 张样本里是否存在'某 Study 图不全'→ 这类 Study 的均值天然对不上，"
@@ -143,6 +144,17 @@ def main():
                     help="覆盖推理尺寸，必须与生成 submission 时的 predict.py --sizes "
                          "**完全一致**，否则按不同通路重算会判不一致")
     args = ap.parse_args()
+
+    # 官方执行命令只有三个位置参数（submission.csv / pictures_100 / pictures_5），
+    # 不带任何 --ckpt。这里自动定位包内 model/，避免落到不存在的 runs/best。
+    if args.ckpt is None:
+        here = Path(__file__).resolve().parent
+        for cand in (here / "model", here / "runs" / "best", here / "submission_pkg" / "model"):
+            if cand.is_dir() and list(cand.glob("*/best.pt")):
+                args.ckpt = str(cand)
+                break
+        else:
+            raise SystemExit("找不到权重目录（期望包内 model/*/best.pt）")
 
     torch = __import__("torch")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -234,11 +246,18 @@ def main():
     else:
         tier, verdict = "严重超限", ("超过 150ms，不再安排整改复测，相关成绩不予认定")
 
-    print(f"\n[CONCLUSION] 结论：{len(timed)} 张样本、batch=1 串行、连续 "
-          f"{args.rounds} 轮；单张端到端墙钟时间先按每张 {args.rounds} 轮取均值，"
-          f"再对 {len(timed)} 张取平均，最终平均耗时 {avg_ms:.0f} ms，{verdict}；"
-          f"预测结果与 submission.csv 比对 {n_img_strict} 张，不一致 {n_img_bad} 张；"
-          f"推理精度 {args.precision}。")
+    # ---- 按官方模板逐字输出 [CONCLUSION]（样本以 Study 为单位）----
+    # 官方模板：结论：100 个样本、batch=1 串行、连续3轮；单样本端到端墙钟时间先按
+    # 每个样本3轮取均值，再对100个取平均，最终平均耗时**ms；预测结果与 submission.csv
+    # 比对 100 个样本，不一致**个样本；推理精度**。
+    n_sample = len(agg)                      # 样本 = Study
+    n_bad_samples = len(bad) + len(unknown)  # 不一致 = 超容差/判不同 + submission 里查不到
+    prec = "FP16" if args.precision == "fp16" else "FP32"
+    print(f"\n[CONCLUSION] 结论：{n_sample} 个样本、batch=1 串行、连续{args.rounds}轮；"
+          f"单样本端到端墙钟时间先按每个样本{args.rounds}轮取均值，再对{n_sample}个取平均，"
+          f"最终平均耗时{avg_ms:.0f}ms；预测结果与 submission.csv 比对 {n_sample} 个样本，"
+          f"不一致{n_bad_samples}个样本；推理精度 {prec}。")
+    print(f"[判定] 均值 {avg_ms:.1f} ms（P95 {p95:.1f}，最慢 {pmax:.1f}）→ {tier}：{verdict}")
 
     ok = (len(bad) == 0) and (len(unknown) == 0)
     if not ok:

@@ -24,6 +24,13 @@ from pathlib import Path
 import numpy as np
 import torch
 
+# 固定输入尺寸 + batch=1 的场景下，cuDNN autotune 一次后每次都用同一套 kernel。
+# 单图前向是"kernel 选择"敏感型（ConvNeXt 的 depthwise 卷积在 Turing/Ada 上
+# 不同算法差 2~3 ms），不开启就每次走 heuristic 默认档。首次调用（预热）付
+# autotune 成本，计时轮次不受影响。
+if torch.cuda.is_available():
+    torch.backends.cudnn.benchmark = True
+
 from data import (CLASS_IDS, NUM_CLASSES, VAL_TF, VIEW_POSITIONS, ValFast,
                   XrayDataset, view_index)
 from metrics import aggregate_study, macro_auc
@@ -218,11 +225,17 @@ def predict_file_ens(models, device, path, size: int, amp: bool = True, vps=None
         raise RuntimeError(f"读不到 {path}（中文路径必须走 xray_io）")
     use_amp = amp and device.type == "cuda"
     acc = None
+    # 同尺寸模型共用同一份输入张量：融合成员都是 320 时原先会重复做 N 次
+    # resize+归一化+H2D（本机实测 2.9 ms/次），纯浪费。尺寸相同即复用。
+    xcache = {}
     with torch.amp.autocast("cuda", enabled=use_amp):
         for m, s, v in zip(models, sizes, vps):
-            im2 = img if s == smax else cv2.resize(
-                img, (s, s), interpolation=cv2.INTER_AREA)
-            x = get_val_fast(s)(im2).unsqueeze(0).to(device, non_blocking=True)
+            x = xcache.get(s)
+            if x is None:
+                im2 = img if s == smax else cv2.resize(
+                    img, (s, s), interpolation=cv2.INTER_AREA)
+                x = get_val_fast(s)(im2).unsqueeze(0).to(device, non_blocking=True)
+                xcache[s] = x
             if getattr(m, "view_film", None) is not None:
                 if v is None:
                     raise ValueError(
