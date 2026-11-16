@@ -80,6 +80,19 @@ torch==2.10.0  torchvision==0.25.0  numpy / pandas / scikit-learn / Pillow / ope
 **不含本地训练环境**（本地 torch 2.14+cu126 / Py3.10，仅用于训练，不参与推理）。
 **不依赖 TensorRT**：全部为 PyTorch 原生前向，避免引擎与评测环境版本不一致的风险。
 
+### 3.1 与公告服务器参数（T4 16GB / CUDA 12.8 / cuDNN 9 / Python 3.12 / PyTorch 2.10.0）的兼容性核查
+
+| 核查项 | 结论 | 依据 |
+|---|---|---|
+| 权重加载 | ✅ | `torch.load(..., weights_only=True)` 为**显式参数**。PyTorch 2.6 起该参数默认值改为 `True`，本包显式写出，2.10 下行为不变；ckpt 内是纯张量 `state_dict`，不需反序列化任意对象 |
+| AMP API | ✅ | 只用 `torch.amp.autocast("cuda", ...)`（2.x 现行 API），未用已废弃的 `torch.cuda.amp.autocast`；且本包默认 FP32（关闭 autocast） |
+| 引擎/编译算子 | ✅ | 不使用 TensorRT、ONNX Runtime、`torch.compile`、自定义 CUDA kernel、C++ 扩展 —— 不涉及 TRT 10.9.0.34 / ORT 1.26.0 版本对齐 |
+| 联网依赖 | ✅ | 推理以 `build_model(name, pretrained=False)` 构建（`weights=None`，不下载 ImageNet 权重），随后整份 `load_state_dict` 覆盖；`pretrain_model/` 推理不读取，容器无外网可跑 |
+| Python 3.12 | ✅ | 全仓无 `distutils` / `imp` / `pkg_resources` / `np.float` / `np.int` 等已移除 API |
+| 依赖完整 | ✅ | `requirements.txt` 七项列全；`cv2` 用 headless 版，避免容器缺 libGL |
+| 显存 | ✅ | 两模型 FP32 权重 222.7 MB，batch=1 + 320 单尺度，激活远小于 1 GB；T4 16 GB 无 OOM 风险 |
+| **T4 实测** | ⚠️ **未做** | 本队无 T4 机型。§5 的 70~74 ms 是折算值，不是 T4 实测值，不宣称"已在主办方硬件验证" |
+
 ## 4 · 复现推理（生成 submission.csv）
 
 ```bash
@@ -140,8 +153,9 @@ python cost.py submission.csv <100张计时样本目录> <5张预热图目录>
 6. **精度改 FP32**：本机实测 FP32 比 autocast-FP16 快约 20%
    （ConvNeXt 的 LayerNorm 在 autocast 下反复转换 dtype，抵消了半精度收益）。
 
-> 关于评测环境 154 ms：本机 68.9 ms → 评测机 154 ms，比值约 2.24。
-> 本版按同一比值外推约 **70 ms**；即使按 3 倍保守外推也约 **94 ms**，仍在 100 ms 以内。
+> 关于评测环境 154 ms：本机同口径为 65.0~68.9 ms（两处测量口径略有差别），
+> 对应环境倍率 **2.24~2.37×**。本版按该区间折算 T4 约 **70~74 ms**；
+> 即使按 3 倍极端保守折算也约 **94 ms**，仍在 100 ms 以内。
 > 之所以敢用 2 个成员而不是 1 个：单成员虽可再省约 10 ms，但本地会掉 0.0035（0.8075 vs 0.8115），
 > 而 2 成员在 3 倍保守外推下仍有余量。
 
@@ -171,7 +185,7 @@ python cost.py submission.csv <100张计时样本目录> <5张预热图目录>
 | 第 4 条 增强 | 裁剪缩放 + 水平翻转 + 亮度/对比度抖动；推理期全部关闭 |
 | 第 5 条 测试集 | **见下方主动申报** |
 | 第 6 条 推理 | 固定参数前向，`eval()`，无 TTA，无跨样本统计 |
-| 第 7 条 耗时 | 均值 **31.4 ms** < 100 ms（P95 36.6 / 最慢 41.7，88 Study 不一致 0） |
+| 第 7 条 耗时 | 均值 **31.4 ms** < 100 ms（P95 36.6 / 最慢 41.7，88 Study 不一致 0）；按 2.24~2.37× 环境倍率折算 T4 约 **70~74 ms**，3× 保守折算约 **94 ms** |
 | 第 8 条 体积 | `model/` **213 MB** ≤ 500 MB |
 
 ### 第 5 条 · 主动申报
