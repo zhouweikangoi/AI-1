@@ -77,3 +77,7 @@ runs/_*.npy
 # ===== 逐位重建的隔离目录与临时产物（每次跑都会覆盖）=====
 runs/_verify_iso/
 runs/_verify_repro.csv
+
+# ===== torch 2.10 环境兼容验证用的独立 venv（约 2.6 GB，不入库）=====
+tools/_v210/
+runs/_repro_pair320.csv
